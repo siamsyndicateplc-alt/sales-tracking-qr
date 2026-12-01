@@ -4,6 +4,22 @@ let employeeData = {};
 let selectedCustomer = '';
 let generatedSurveyUrl = '';
 
+// แผนกที่เห็นงานของทุกคนรวมกัน (เช่น ทีม BD สร้าง QR ส่งแทนเซลส์)
+const ALL_JOBS_DEPTS = ['BD'];
+const ALL_JOBS_RENDER_LIMIT = 100;
+
+function collectAllJobs() {
+    const seen = new Map();
+    for (const emp of Object.values(employeeData)) {
+        for (const job of (emp.jobs || [])) {
+            if (job.jobNumber && !seen.has(job.jobNumber)) seen.set(job.jobNumber, job);
+        }
+    }
+    return Array.from(seen.values()).sort((a, b) =>
+        String(b.year || '').localeCompare(String(a.year || '')) ||
+        String(b.jobNumber).localeCompare(String(a.jobNumber)));
+}
+
 function stripSSTPrefix(id) {
     return id ? id.replace(/^SST0+/i, '') : '';
 }
@@ -106,6 +122,7 @@ function setupAutoFill() {
     let allEmployeeJobs = [];
     let activeYear = 'all';
     let jobSearchText = '';
+    let allJobsMode = false;
 
     // Populate the unified job select dropdown
     function populateJobSelect() {
@@ -124,7 +141,7 @@ function setupAutoFill() {
             return true;
         });
         
-        filteredJobs.forEach(job => {
+        (allJobsMode ? [] : filteredJobs).forEach(job => {
             const opt = document.createElement('option');
             opt.value = job.jobNumber;
             opt.textContent = `${job.jobNumber} | ${job.customer || ''}`;
@@ -206,6 +223,7 @@ function setupAutoFill() {
         if (customerInfo) customerInfo.hidden = true;
         selectedCustomer = '';
         allEmployeeJobs = [];
+        allJobsMode = false;
         activeYear = 'all';
         jobSearchText = '';
         if (jobSearchInput) jobSearchInput.value = '';
@@ -228,13 +246,14 @@ function setupAutoFill() {
             empNameInput.classList.add('autofilled');
             empNameInput.readOnly = true;
 
-            allEmployeeJobs = employee.jobs || [];
+            allJobsMode = ALL_JOBS_DEPTS.includes(String(employee.dept || '').toUpperCase());
+            allEmployeeJobs = allJobsMode ? collectAllJobs() : (employee.jobs || []);
 
             populateJobSelect();
 
             const hasJobs = allEmployeeJobs.length > 0;
             if (yearFilterContainer) yearFilterContainer.style.display = hasJobs ? 'block' : 'none';
-            if (jobSearchContainer) jobSearchContainer.style.display = hasJobs ? 'block' : 'none';
+            if (jobSearchContainer) jobSearchContainer.style.display = (hasJobs && !allJobsMode) ? 'block' : 'none';
             if (jobSelectWrapper) jobSelectWrapper.style.display = hasJobs ? 'block' : 'none';
 
             showToast(`พบข้อมูล: ${employee.name}`, 1800);
@@ -376,7 +395,14 @@ function setupAutoFill() {
             empty.textContent = searchQuery ? 'ไม่พบข้อมูลเลข JOB หรือชื่อลูกค้าที่ค้นหา' : 'ไม่มีรายการงานในแผนกนี้ หรืองานทุกรายการถูกประเมินครบแล้ว';
             modalJobList.appendChild(empty);
         } else {
-            filtered.forEach(job => {
+            const shown = allJobsMode ? filtered.slice(0, ALL_JOBS_RENDER_LIMIT) : filtered;
+            if (shown.length < filtered.length) {
+                const note = document.createElement('div');
+                note.style.cssText = 'text-align: center; color: var(--text-secondary); padding: 8px; font-size: 12px;';
+                note.textContent = `แสดง ${shown.length} จาก ${filtered.length} รายการ — พิมพ์เลข JOB หรือชื่อลูกค้าเพื่อค้นหา`;
+                modalJobList.appendChild(note);
+            }
+            shown.forEach(job => {
                 const item = document.createElement('button');
                 item.type = 'button';
                 item.className = 'modal-job-item';
