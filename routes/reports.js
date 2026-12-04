@@ -9,6 +9,102 @@ router.use(basicAuth({
     realm: 'SST Dashboard'
 }));
 
+// ===== Date range / paging helpers =====
+// Range comes from either ?from=YYYY-MM-DD&to=YYYY-MM-DD (Bangkok dates, inclusive) or ?days=N|all
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BKK_OFFSET_MS = 7 * 60 * 60 * 1000; // Thailand has no DST
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const bkkDate = (d) => new Date(d.getTime() + BKK_OFFSET_MS).toISOString().slice(0, 10);
+const addDays = (dateStr, n) => new Date(Date.parse(`${dateStr}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const startOfDay = (dateStr) => new Date(`${dateStr}T00:00:00+07:00`);
+const validDate = (s) => {
+    if (!DATE_RE.test(s || '')) return null;
+    const t = Date.parse(`${s}T00:00:00Z`);
+    return !isNaN(t) && new Date(t).toISOString().slice(0, 10) === s ? s : null;
+};
+
+function resolveRange(query) {
+    let from = validDate(query.from);
+    let to = validDate(query.to);
+    if (from && to && from > to) [from, to] = [to, from];
+    if (from || to) {
+        return {
+            custom: true, from, to,
+            lower: from ? startOfDay(from) : null,
+            upper: to ? new Date(startOfDay(to).getTime() + DAY_MS) : null
+        };
+    }
+    const n = parseInt(query.days, 10);
+    if (query.days && query.days !== 'all' && !isNaN(n) && n > 0) {
+        return { custom: false, from: null, to: null, lower: new Date(Date.now() - n * DAY_MS), upper: null };
+    }
+    return { custom: false, from: null, to: null, lower: null, upper: null };
+}
+
+function addRangeConditions(column, range, conds, args) {
+    if (range.lower) { args.push(range.lower); conds.push(`${column} >= $${args.length}`); }
+    if (range.upper) { args.push(range.upper); conds.push(`${column} < $${args.length}`); }
+}
+
+// Axis of the daily chart: last 30 days, or the chosen custom range (at most 62 days, ending at "to")
+function chartAxis(range) {
+    const today = bkkDate(new Date());
+    let to = today;
+    let from = addDays(today, -29);
+    if (range.custom) {
+        to = range.to || today;
+        from = range.from || addDays(to, -29);
+        if (from < addDays(to, -61)) from = addDays(to, -61);
+    }
+    const days = [];
+    for (let d = from; d <= to && days.length < 62; d = addDays(d, 1)) days.push(d);
+    return { days, lower: startOfDay(from), upper: new Date(startOfDay(to).getTime() + DAY_MS) };
+}
+
+function parsePaging(query) {
+    const pageSize = Math.min(Math.max(parseInt(query.page_size, 10) || 30, 1), 100);
+    const page = Math.max(parseInt(query.page, 10) || 1, 1);
+    return { page, pageSize, offset: (page - 1) * pageSize };
+}
+
+const escapeLike = (s) => s.replace(/[\\%_]/g, '\\$&');
+const searchTerm = (query) => String(query.q || '').trim().slice(0, 100);
+const keyOf = (r) => `${r.employee_id}|${r.project_name}|${r.customer_name}`;
+
+// QR codes created in the range whose customer has not answered yet (newest first, one row per employee+job+customer)
+async function computePending(range, employeeId) {
+    const args = [];
+    const conds = [];
+    if (employeeId) { args.push(employeeId); conds.push(`employee_id = $${args.length}`); }
+    addRangeConditions('created_at', range, conds, args);
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+
+    const [qrRes, doneRes, scannedRes] = await Promise.all([
+        pool.query(`SELECT employee_id, employee_name, project_name, customer_name, created_at FROM qr_logs ${where} ORDER BY created_at DESC`, args),
+        pool.query('SELECT DISTINCT employee_id, project_name, customer_name FROM survey_results'),
+        pool.query("SELECT DISTINCT employee_id, project_name, customer_name FROM events WHERE event_type = 'scanned'")
+    ]);
+    const done = new Set(doneRes.rows.map(keyOf));
+    const scanned = new Set(scannedRes.rows.map(keyOf));
+    const seen = new Set();
+    const pending = [];
+    for (const q of qrRes.rows) {
+        const key = keyOf(q);
+        if (done.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        pending.push({
+            scan_time: q.created_at,
+            customer_name: q.customer_name,
+            project_name: q.project_name,
+            employee_id: q.employee_id,
+            employee_name: q.employee_name,
+            status: scanned.has(key) ? 'สแกนแล้วยังไม่ตอบ' : 'ยังไม่ได้สแกน'
+        });
+    }
+    return pending;
+}
+
 router.get('/ws-token', (req, res) => {
     try {
         const wsServer = require('../ws-server');
@@ -20,43 +116,35 @@ router.get('/ws-token', (req, res) => {
 
 router.get('/summary', async (req, res) => {
     try {
-        // date range filter: days=1|7|30|180|365|all (default all)
-        const daysParam = req.query.days;
+        const range = resolveRange(req.query);
         const employeeId = req.query.employee_id || '';
-        let dateFilter = '';
-        let dateArgs = [];
-        let chartDays = 30;
-        if (daysParam && daysParam !== 'all') {
-            const n = parseInt(daysParam, 10);
-            if (!isNaN(n) && n > 0) {
-                dateFilter = `AND submitted_at >= NOW() - INTERVAL '${n} days'`;
-                chartDays = Math.min(n, 365);
-            }
-        }
-        let empFilter = '';
-        let empArgs = [];
-        if (employeeId) {
-            empFilter = `AND employee_id = $1`;
-            empArgs = [employeeId];
-        }
-        const surveyWhere = `WHERE 1=1 ${dateFilter} ${empFilter}`;
-        const surveyArgs = empArgs;
 
-        const [qrRes, surveyRes, eventRes, dailyRes, empListRes] = await Promise.all([
-            pool.query('SELECT * FROM qr_logs ORDER BY created_at DESC'),
+        const surveyArgs = [];
+        const surveyConds = [];
+        if (employeeId) { surveyArgs.push(employeeId); surveyConds.push(`employee_id = $${surveyArgs.length}`); }
+        addRangeConditions('submitted_at', range, surveyConds, surveyArgs);
+        const surveyWhere = surveyConds.length ? `WHERE ${surveyConds.join(' AND ')}` : '';
+
+        const axis = chartAxis(range);
+        const chartLower = range.lower && range.lower > axis.lower ? range.lower : axis.lower;
+        const chartUpper = range.upper && range.upper < axis.upper ? range.upper : axis.upper;
+        const chartArgs = [chartLower, chartUpper];
+        let chartEmp = '';
+        if (employeeId) { chartArgs.push(employeeId); chartEmp = 'AND employee_id = $3'; }
+
+        const [qrCountRes, surveyRes, dailyRes, empListRes, pendingAll] = await Promise.all([
+            pool.query('SELECT COUNT(*)::int AS n FROM qr_logs'),
             pool.query(`SELECT * FROM survey_results ${surveyWhere} ORDER BY submitted_at DESC`, surveyArgs),
-            pool.query('SELECT * FROM events ORDER BY timestamp DESC'),
-            pool.query(`SELECT TO_CHAR(submitted_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD') AS day, COUNT(*)::int AS count FROM survey_results WHERE submitted_at >= NOW() - INTERVAL '${chartDays} days' ${empFilter} GROUP BY day ORDER BY day`, empArgs),
-            pool.query(`SELECT DISTINCT employee_id, employee_name FROM survey_results ORDER BY employee_name`)
+            pool.query(`SELECT TO_CHAR(submitted_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD') AS day, COUNT(*)::int AS count FROM survey_results WHERE submitted_at >= $1 AND submitted_at < $2 ${chartEmp} GROUP BY day ORDER BY day`, chartArgs),
+            pool.query(`SELECT DISTINCT employee_id, employee_name FROM survey_results ORDER BY employee_name`),
+            computePending(range, employeeId)
         ]);
 
-        const qrLogs  = qrRes.rows;
         const surveys = surveyRes.rows;
-        const events  = eventRes.rows;
         const dailyCounts = dailyRes.rows;
         const employeeList = empListRes.rows;
 
-        const qrCreated = qrLogs.length;
+        const qrCreated = qrCountRes.rows[0].n;
         const surveyCompleted = surveys.length;
         const responseRate = qrCreated > 0
             ? Math.round((surveyCompleted / qrCreated) * 1000) / 10
@@ -98,27 +186,6 @@ router.get('/summary', async (req, res) => {
                 ? Math.round((e.scores.reduce((a,b) => a+b, 0) / e.scores.length) * 10) / 10
                 : 0
         }));
-
-        const surveyKeys = new Set(surveys.map(s => `${s.employee_id}|${s.project_name}|${s.customer_name}`));
-        const scannedKeys = new Set(
-            events.filter(e => e.event_type === 'scanned')
-                  .map(e => `${e.employee_id}|${e.project_name}|${e.customer_name}`)
-        );
-
-        const pendingCustomers = qrLogs
-            .filter(q => !surveyKeys.has(`${q.employee_id}|${q.project_name}|${q.customer_name}`))
-            .map(q => {
-                const key = `${q.employee_id}|${q.project_name}|${q.customer_name}`;
-                return {
-                    scan_time: q.created_at,
-                    customer_name: q.customer_name,
-                    project_name: q.project_name,
-                    employee_name: q.employee_name,
-                    status: scannedKeys.has(key) ? 'สแกนแล้วยังไม่ตอบ' : 'ยังไม่ได้สแกน'
-                };
-            })
-            .sort((a, b) => new Date(b.scan_time) - new Date(a.scan_time))
-            .slice(0, 20);
 
         const avgPerQuestion = {};
         ['q1','q2','q3','q4'].forEach(q => {
@@ -176,17 +243,71 @@ router.get('/summary', async (req, res) => {
         res.json({
             totals: { qr_created: qrCreated, survey_completed: surveyCompleted, response_rate: responseRate, avg_score: avgScore, overall_distribution: overallDistribution, overall_total_scores: allScores.length },
             by_employee: byEmployee,
-            pending_customers: pendingCustomers,
+            pending_customers: pendingAll.slice(0, 20),
+            pending_total: pendingAll.length,
             avg_per_question: avgPerQuestion,
             improvement_breakdown: improvementBreakdown,
             recent_feedback: recentFeedback,
             recent_surveys: recentSurveys,
             daily_counts: dailyCounts,
+            chart_days: axis.days,
             employee_list: employeeList
         });
     } catch (err) {
         console.error('Dashboard summary error:', err);
         res.status(500).json({ error: 'Failed to load summary' });
+    }
+});
+
+// GET /api/reports/surveys?from&to&days&employee_id&q&page&page_size — paged survey results (no contact details)
+router.get('/surveys', async (req, res) => {
+    try {
+        const range = resolveRange(req.query);
+        const employeeId = req.query.employee_id || '';
+        const q = searchTerm(req.query);
+        const { page, pageSize, offset } = parsePaging(req.query);
+
+        const args = [];
+        const conds = [];
+        if (employeeId) { args.push(employeeId); conds.push(`employee_id = $${args.length}`); }
+        addRangeConditions('submitted_at', range, conds, args);
+        if (q) {
+            args.push(`%${escapeLike(q)}%`);
+            const p = `$${args.length}`;
+            conds.push(`(customer_name ILIKE ${p} OR project_name ILIKE ${p} OR employee_name ILIKE ${p} OR employee_id ILIKE ${p})`);
+        }
+        const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+
+        const countRes = await pool.query(`SELECT COUNT(*)::int AS total FROM survey_results ${where}`, args);
+        const rowsRes = await pool.query(
+            `SELECT submitted_at, employee_id, employee_name, project_name, customer_name, score_q1, score_q2, score_q3, pdpa_consent_1
+             FROM survey_results ${where} ORDER BY submitted_at DESC LIMIT ${pageSize} OFFSET ${offset}`,
+            args
+        );
+        res.json({ rows: rowsRes.rows, total: countRes.rows[0].total, page, page_size: pageSize });
+    } catch (err) {
+        console.error('Surveys list error:', err);
+        res.status(500).json({ error: 'Failed to load surveys' });
+    }
+});
+
+// GET /api/reports/pending?from&to&days&employee_id&q&page&page_size — paged list of QR codes still waiting for an answer
+router.get('/pending', async (req, res) => {
+    try {
+        const range = resolveRange(req.query);
+        const employeeId = req.query.employee_id || '';
+        const q = searchTerm(req.query).toLowerCase();
+        const { page, pageSize, offset } = parsePaging(req.query);
+
+        let list = await computePending(range, employeeId);
+        if (q) {
+            list = list.filter(p => [p.customer_name, p.project_name, p.employee_name, p.employee_id]
+                .some(v => String(v || '').toLowerCase().includes(q)));
+        }
+        res.json({ rows: list.slice(offset, offset + pageSize), total: list.length, page, page_size: pageSize });
+    } catch (err) {
+        console.error('Pending list error:', err);
+        res.status(500).json({ error: 'Failed to load pending list' });
     }
 });
 

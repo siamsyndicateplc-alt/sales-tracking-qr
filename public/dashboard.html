@@ -166,6 +166,29 @@ tbody td{padding:9px 10px;vertical-align:middle}
 .filter-sep{width:1px;height:22px;background:var(--border);flex-shrink:0}
 .filter-select{padding:4px 10px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:12px;font-family:inherit;cursor:pointer;outline:none;max-width:180px}
 .filter-select:focus{border-color:var(--primary)}
+.filter-date{padding:3px 8px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:12px;font-family:inherit;outline:none;color-scheme:light dark}
+.filter-date:focus{border-color:var(--primary)}
+
+/* VIEW ALL LINK + LIST MODAL */
+.link-btn{margin-left:auto;padding:3px 11px;border-radius:20px;border:1.5px solid var(--primary);background:transparent;color:var(--primary);font-size:11px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
+.link-btn:hover{background:var(--primary);color:#fff}
+.lm-back{position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px}
+.lm-back.open{display:flex}
+.lm-box{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-md);width:100%;max-width:980px;max-height:90vh;display:flex;flex-direction:column;padding:18px;box-sizing:border-box;min-width:0}
+.lm-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.lm-head .card-title{margin-bottom:0}
+.lm-close{margin-left:auto;padding:4px 12px;border-radius:8px;border:1.5px solid var(--border);background:transparent;color:var(--text-2);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}
+.lm-close:hover{border-color:var(--primary);color:var(--primary)}
+.lm-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.lm-search{flex:1;min-width:200px;padding:7px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;font-family:inherit;outline:none}
+.lm-search:focus{border-color:var(--primary)}
+.lm-info{font-size:12px;color:var(--text-3)}
+.lm-scroll{overflow:auto;flex:1;min-height:120px;min-width:0}
+@media (max-width:600px){.lm-back{padding:8px}.lm-box{padding:12px}.lm-tools{gap:6px}.lm-search{min-width:0}}
+.lm-pager{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:12px;font-size:12px;color:var(--text-2)}
+.lm-pager button{padding:5px 14px;border-radius:8px;border:1.5px solid var(--border);background:transparent;color:var(--text-2);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}
+.lm-pager button:hover:not(:disabled){border-color:var(--primary);color:var(--primary)}
+.lm-pager button:disabled{opacity:.4;cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -207,6 +230,15 @@ tbody td{padding:9px 10px;vertical-align:middle}
       <button class="filter-btn" data-days="all" onclick="setDays(this)">ทั้งหมด</button>
     </div>
     <div class="filter-sep"></div>
+    <span class="filter-lbl">เลือกวันที่:</span>
+    <div class="filter-group">
+      <input type="date" class="filter-date" id="dateFrom" aria-label="ตั้งแต่วันที่">
+      <span class="filter-lbl">ถึง</span>
+      <input type="date" class="filter-date" id="dateTo" aria-label="ถึงวันที่">
+      <button class="filter-btn" onclick="applyCustomRange()">ดูช่วงนี้</button>
+      <button class="filter-btn" id="rangeClear" onclick="clearCustomRange()" style="display:none">ล้าง</button>
+    </div>
+    <div class="filter-sep"></div>
     <span class="filter-lbl">พนักงาน:</span>
     <select class="filter-select" id="empFilter" onchange="setEmployee(this)">
       <option value="">— ทุกคน —</option>
@@ -242,7 +274,7 @@ tbody td{padding:9px 10px;vertical-align:middle}
   <!-- ROW 2: CHART + SCORES -->
   <div class="g2">
     <div class="card">
-      <div class="card-title"><span class="cdot"></span>แบบสำรวจรายวัน (30 วันล่าสุด)</div>
+      <div class="card-title"><span class="cdot"></span><span id="chartTitle">แบบสำรวจรายวัน (30 วันล่าสุด)</span></div>
       <div class="chart-wrap"><canvas id="lineChart"></canvas></div>
     </div>
     <div class="card">
@@ -255,7 +287,7 @@ tbody td{padding:9px 10px;vertical-align:middle}
 
   <!-- ROW 3: RECENT SURVEYS -->
   <div class="card" style="margin-bottom:16px">
-    <div class="card-title"><span class="cdot"></span>ผลสำรวจล่าสุด</div>
+    <div class="card-title"><span class="cdot"></span>ผลสำรวจล่าสุด<button class="link-btn" id="surveyAllBtn" onclick="openList('surveys')" style="display:none">ดูทั้งหมด</button></div>
     <div class="tbl-wrap">
       <table>
         <thead><tr>
@@ -282,11 +314,36 @@ tbody td{padding:9px 10px;vertical-align:middle}
       <div id="feedbackSection"><div class="loading"><div class="spinner"></div></div></div>
     </div>
     <div class="card">
-      <div class="card-title"><span class="cdot" style="background:var(--warn)"></span>รอตอบแบบสำรวจ</div>
+      <div class="card-title"><span class="cdot" style="background:var(--warn)"></span>รอตอบแบบสำรวจ<button class="link-btn" id="pendingAllBtn" onclick="openList('pending')" style="display:none">ดูทั้งหมด</button></div>
       <div id="pendingSection"><div class="loading"><div class="spinner"></div></div></div>
     </div>
   </div>
 
+</div>
+
+<!-- LIST MODAL (ดูทั้งหมด) -->
+<div class="lm-back" id="listModal" onclick="if(event.target===this)closeList()">
+  <div class="lm-box" role="dialog" aria-modal="true" aria-labelledby="lmTitle">
+    <div class="lm-head">
+      <div class="card-title"><span class="cdot"></span><span id="lmTitle"></span></div>
+      <button class="lm-close" onclick="closeList()">ปิด</button>
+    </div>
+    <div class="lm-tools">
+      <input type="search" class="lm-search" id="lmSearch" placeholder="ค้นหาชื่อลูกค้า / เลข JOB / พนักงาน" autocomplete="off">
+      <span class="lm-info" id="lmInfo"></span>
+    </div>
+    <div class="lm-scroll tbl-wrap">
+      <table>
+        <thead id="lmHead"></thead>
+        <tbody id="lmBody"></tbody>
+      </table>
+    </div>
+    <div class="lm-pager">
+      <button id="lmPrev" onclick="listPage(-1)">ก่อนหน้า</button>
+      <span id="lmPage"></span>
+      <button id="lmNext" onclick="listPage(1)">ถัดไป</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -323,7 +380,23 @@ const lineChart = new Chart(ctx, {
 });
 
 // ── HELPERS ──
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
 function avg3(s) { return ((+s.score_q1 + +s.score_q2 + +s.score_q3) / 3); }
+function surveyRowHtml(s) {
+  const a = avg3(s);
+  return `<tr>
+        <td><div style="font-weight:500;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.customer_name||'–')}</div><div class="td2">${esc(s.project_name||'')}</div></td>
+        <td><div>${esc(s.employee_name||'–')}</div><div class="td2">${esc(s.employee_id||'')}</div></td>
+        <td>${esc(s.score_q1||0)}</td>
+        <td>${esc(s.score_q2||0)}</td>
+        <td>${esc(s.score_q3||0)}</td>
+        <td><span class="pill ${pillClass(a)}">${a.toFixed(1)}</span>${stars(a)}</td>
+        <td><span class="pill ${s.pdpa_consent_1==='ยินยอม'?'pill-consent':'pill-no'}">${esc(s.pdpa_consent_1||'–')}</span></td>
+        <td style="color:var(--text-3);white-space:nowrap;font-size:12px">${fmtDate(s.submitted_at)}</td>
+      </tr>`;
+}
 function pillClass(v) { return v >= 4 ? 'pill-hi' : v >= 3 ? 'pill-mid' : 'pill-lo'; }
 function stars(v) {
   const n = Math.round(v);
@@ -351,12 +424,15 @@ function render(d) {
   document.getElementById('kQr').textContent = d.totals.qr_created.toLocaleString();
 
   // Daily Chart
-  const days30 = generateDays30();
+  const chartDays = (d.chart_days && d.chart_days.length) ? d.chart_days : generateDays30();
   const countMap = {};
   (d.daily_counts || []).forEach(r => { countMap[r.day] = r.count; });
-  lineChart.data.labels = days30.map(d => d.slice(5));
-  lineChart.data.datasets[0].data = days30.map(d => countMap[d] || 0);
+  lineChart.data.labels = chartDays.map(x => x.slice(5));
+  lineChart.data.datasets[0].data = chartDays.map(x => countMap[x] || 0);
   lineChart.update();
+  document.getElementById('chartTitle').textContent = (activeFrom || activeTo)
+    ? `แบบสำรวจรายวัน (${chartDays.length} วัน: ${chartDays[0]} ถึง ${chartDays[chartDays.length - 1]})`
+    : 'แบบสำรวจรายวัน (30 วันล่าสุด)';
 
   // Scores
   const q = d.avg_per_question || {};
@@ -383,20 +459,11 @@ function render(d) {
   if (!surveys.length) {
     tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-3);padding:24px">ยังไม่มีข้อมูล</td></tr>';
   } else {
-    tbody.innerHTML = surveys.map(s => {
-      const a = avg3(s);
-      return `<tr>
-        <td><div style="font-weight:500;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.customer_name||'–'}</div><div class="td2">${s.project_name||''}</div></td>
-        <td><div>${s.employee_name||'–'}</div><div class="td2">${s.employee_id||''}</div></td>
-        <td>${s.score_q1||0}</td>
-        <td>${s.score_q2||0}</td>
-        <td>${s.score_q3||0}</td>
-        <td><span class="pill ${pillClass(a)}">${a.toFixed(1)}</span>${stars(a)}</td>
-        <td><span class="pill ${s.pdpa_consent_1==='ยินยอม'?'pill-consent':'pill-no'}">${s.pdpa_consent_1||'–'}</span></td>
-        <td style="color:var(--text-3);white-space:nowrap;font-size:12px">${fmtDate(s.submitted_at)}</td>
-      </tr>`;
-    }).join('');
+    tbody.innerHTML = surveys.map(surveyRowHtml).join('');
   }
+  const allBtn = document.getElementById('surveyAllBtn');
+  allBtn.style.display = d.totals.survey_completed > surveys.length ? '' : 'none';
+  allBtn.textContent = `ดูทั้งหมด (${d.totals.survey_completed.toLocaleString()})`;
 
   // Emp Rank
   const emps = (d.by_employee || []).sort((a,b) => b.count - a.count).slice(0,8);
@@ -405,7 +472,7 @@ function render(d) {
     return `<div class="rank-item">
       <span class="rank-n">${i+1}</span>
       <div class="rank-av">${ini}</div>
-      <div style="flex:1"><div class="rank-name">${e.employee_name||e.employee_id}</div><div class="rank-sub">${e.employee_id} · avg ${e.avg_score}</div></div>
+      <div style="flex:1"><div class="rank-name">${esc(e.employee_name||e.employee_id)}</div><div class="rank-sub">${esc(e.employee_id)} · avg ${e.avg_score}</div></div>
       <div class="rank-cnt">${e.count}<div class="rank-sub">surveys</div></div>
     </div>`;
   }).join('') : '<div style="color:var(--text-3);font-size:12px">ไม่มีข้อมูล</div>';
@@ -414,8 +481,8 @@ function render(d) {
   const fb = d.recent_feedback || [];
   document.getElementById('feedbackSection').innerHTML = fb.length ? fb.map(f =>
     `<div style="padding:9px 0;border-bottom:1px solid var(--border)">
-      <div style="font-size:13px;color:var(--text)">"${f.text}"</div>
-      <div class="td2" style="margin-top:3px">${f.customer_name} · ${fmtDate(f.submitted_at)}</div>
+      <div style="font-size:13px;color:var(--text)">"${esc(f.text)}"</div>
+      <div class="td2" style="margin-top:3px">${esc(f.customer_name)} · ${fmtDate(f.submitted_at)}</div>
     </div>`
   ).join('') : '<div style="color:var(--text-3);font-size:12px;padding:8px 0">ไม่มีความคิดเห็นเพิ่มเติม</div>';
 
@@ -425,12 +492,16 @@ function render(d) {
     `<div class="pend-item">
       <div class="pend-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
       <div style="flex:1">
-        <div class="pend-name">${p.customer_name}</div>
-        <div class="pend-sub">${p.employee_name} · ${p.project_name}</div>
+        <div class="pend-name">${esc(p.customer_name)}</div>
+        <div class="pend-sub">${esc(p.employee_name)} · ${esc(p.project_name)}</div>
       </div>
-      <span class="pend-status ${p.status==='สแกนแล้วยังไม่ตอบ'?'pend-scan':'pend-none'}">${p.status}</span>
+      <span class="pend-status ${p.status==='สแกนแล้วยังไม่ตอบ'?'pend-scan':'pend-none'}">${esc(p.status)}</span>
     </div>`
   ).join('') : '<div style="color:var(--good);font-size:12px;padding:8px 0">ลูกค้าทุกคนตอบแบบสำรวจแล้ว ✓</div>';
+  const pendBtn = document.getElementById('pendingAllBtn');
+  const pendTotal = d.pending_total || 0;
+  pendBtn.style.display = pendTotal > pending.length ? '' : 'none';
+  pendBtn.textContent = `ดูทั้งหมด (${pendTotal.toLocaleString()})`;
 
   // Last updated
   document.getElementById('lastUpdated').textContent = new Date().toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok' });
@@ -448,12 +519,52 @@ function generateDays30() {
 // ── FILTER STATE ──
 let activeDays = '30';
 let activeEmployee = '';
+let activeFrom = '';
+let activeTo = '';
 
 function setDays(btn) {
   document.querySelectorAll('.filter-btn[data-days]').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   activeDays = btn.dataset.days;
+  activeFrom = ''; activeTo = '';
+  document.getElementById('dateFrom').value = '';
+  document.getElementById('dateTo').value = '';
+  document.getElementById('rangeClear').style.display = 'none';
   fetchData();
+}
+
+function applyCustomRange() {
+  const from = document.getElementById('dateFrom').value;
+  const to = document.getElementById('dateTo').value;
+  if (!from && !to) return;
+  activeFrom = from; activeTo = to;
+  document.querySelectorAll('.filter-btn[data-days]').forEach(b => b.classList.remove('active'));
+  document.getElementById('rangeClear').style.display = '';
+  fetchData();
+}
+
+function clearCustomRange() {
+  document.getElementById('dateFrom').value = '';
+  document.getElementById('dateTo').value = '';
+  activeFrom = ''; activeTo = '';
+  document.getElementById('rangeClear').style.display = 'none';
+  const btn = document.querySelector(`.filter-btn[data-days="${activeDays}"]`) || document.querySelector('.filter-btn[data-days="30"]');
+  btn.classList.add('active');
+  activeDays = btn.dataset.days;
+  fetchData();
+}
+
+// current filters as query string params (used by summary and the "view all" lists)
+function filterParams() {
+  const params = new URLSearchParams();
+  if (activeFrom || activeTo) {
+    if (activeFrom) params.set('from', activeFrom);
+    if (activeTo) params.set('to', activeTo);
+  } else if (activeDays !== 'all') {
+    params.set('days', activeDays);
+  }
+  if (activeEmployee) params.set('employee_id', activeEmployee);
+  return params;
 }
 
 function setEmployee(sel) {
@@ -465,17 +576,14 @@ function populateEmpDropdown(list) {
   const sel = document.getElementById('empFilter');
   const cur = sel.value;
   sel.innerHTML = '<option value="">— ทุกคน —</option>' +
-    (list || []).map(e => `<option value="${e.employee_id}" ${e.employee_id===cur?'selected':''}>${e.employee_name||e.employee_id}</option>`).join('');
+    (list || []).map(e => `<option value="${esc(e.employee_id)}" ${e.employee_id===cur?'selected':''}>${esc(e.employee_name||e.employee_id)}</option>`).join('');
   if (cur) sel.value = cur;
 }
 
 // ── FETCH DATA ──
 async function fetchData() {
   try {
-    const params = new URLSearchParams();
-    if (activeDays !== 'all') params.set('days', activeDays);
-    if (activeEmployee) params.set('employee_id', activeEmployee);
-    const r = await fetch('/api/reports/summary?' + params.toString());
+    const r = await fetch('/api/reports/summary?' + filterParams().toString());
     if (!r.ok) throw new Error('fetch failed');
     const d = await r.json();
     if (d.employee_list) populateEmpDropdown(d.employee_list);
@@ -557,6 +665,94 @@ function showToast(title, sub) {
 
 // ── EXPORT CSV ──
 function exportCsv() { window.location.href = '/api/reports/export-csv'; }
+
+// ── LIST MODAL (ดูทั้งหมด) ──
+const LIST_PAGE_SIZE = 30;
+const lm = { kind: '', page: 1, q: '', total: 0, seq: 0, timer: null };
+const LIST_DEF = {
+  surveys: {
+    title: 'ผลสำรวจทั้งหมด',
+    head: ['ลูกค้า / โปรเจกต์', 'พนักงาน', 'Q1', 'Q2', 'Q3', 'เฉลี่ย', 'PDPA', 'วันที่'],
+    row: surveyRowHtml
+  },
+  pending: {
+    title: 'รอตอบแบบสำรวจ',
+    head: ['ลูกค้า', 'โปรเจกต์', 'พนักงาน', 'สถานะ', 'สร้าง QR เมื่อ'],
+    row: p => `<tr>
+        <td style="font-weight:500">${esc(p.customer_name || '–')}</td>
+        <td>${esc(p.project_name || '')}</td>
+        <td><div>${esc(p.employee_name || '–')}</div><div class="td2">${esc(p.employee_id || '')}</div></td>
+        <td><span class="pend-status ${p.status === 'สแกนแล้วยังไม่ตอบ' ? 'pend-scan' : 'pend-none'}">${esc(p.status)}</span></td>
+        <td style="color:var(--text-3);white-space:nowrap;font-size:12px">${fmtDate(p.scan_time)}</td>
+      </tr>`
+  }
+};
+
+function openList(kind) {
+  lm.kind = kind; lm.page = 1; lm.q = ''; lm.total = 0;
+  const def = LIST_DEF[kind];
+  document.getElementById('lmTitle').textContent = def.title;
+  document.getElementById('lmHead').innerHTML = '<tr>' + def.head.map(h => `<th>${h}</th>`).join('') + '</tr>';
+  document.getElementById('lmSearch').value = '';
+  document.getElementById('listModal').classList.add('open');
+  loadList();
+  document.getElementById('lmSearch').focus();
+}
+
+function closeList() {
+  document.getElementById('listModal').classList.remove('open');
+  lm.seq++;
+}
+
+function listPage(delta) {
+  const pages = Math.max(1, Math.ceil(lm.total / LIST_PAGE_SIZE));
+  const next = Math.min(Math.max(lm.page + delta, 1), pages);
+  if (next === lm.page) return;
+  lm.page = next;
+  loadList();
+}
+
+async function loadList() {
+  const def = LIST_DEF[lm.kind];
+  const body = document.getElementById('lmBody');
+  const cols = def.head.length;
+  const mySeq = ++lm.seq;
+  body.innerHTML = `<tr><td colspan="${cols}" style="text-align:center;color:var(--text-3);padding:24px">กำลังโหลด...</td></tr>`;
+  const params = filterParams();
+  params.set('page', lm.page);
+  params.set('page_size', LIST_PAGE_SIZE);
+  if (lm.q) params.set('q', lm.q);
+  try {
+    const r = await fetch(`/api/reports/${lm.kind}?${params.toString()}`);
+    if (!r.ok) throw new Error('fetch failed');
+    const d = await r.json();
+    if (mySeq !== lm.seq) return;
+    lm.total = d.total || 0;
+    const rows = d.rows || [];
+    body.innerHTML = rows.length
+      ? rows.map(def.row).join('')
+      : `<tr><td colspan="${cols}" style="text-align:center;color:var(--text-3);padding:24px">ไม่พบข้อมูล</td></tr>`;
+    const pages = Math.max(1, Math.ceil(lm.total / LIST_PAGE_SIZE));
+    const first = lm.total ? (lm.page - 1) * LIST_PAGE_SIZE + 1 : 0;
+    const last = Math.min(lm.page * LIST_PAGE_SIZE, lm.total);
+    document.getElementById('lmInfo').textContent = `แสดง ${first.toLocaleString()}–${last.toLocaleString()} จาก ${lm.total.toLocaleString()} รายการ`;
+    document.getElementById('lmPage').textContent = `หน้า ${lm.page} / ${pages}`;
+    document.getElementById('lmPrev').disabled = lm.page <= 1;
+    document.getElementById('lmNext').disabled = lm.page >= pages;
+  } catch (err) {
+    if (mySeq !== lm.seq) return;
+    console.error('loadList error:', err);
+    body.innerHTML = `<tr><td colspan="${cols}" style="text-align:center;color:#EF4444;padding:24px">โหลดข้อมูลไม่สำเร็จ ลองใหม่อีกครั้ง</td></tr>`;
+  }
+}
+
+document.getElementById('lmSearch').addEventListener('input', (e) => {
+  clearTimeout(lm.timer);
+  lm.timer = setTimeout(() => { lm.q = e.target.value.trim(); lm.page = 1; loadList(); }, 300);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.getElementById('listModal').classList.contains('open')) closeList();
+});
 
 // ── INIT ──
 fetchData();
