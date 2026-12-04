@@ -2,8 +2,27 @@ const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
 
+const QR_VALID_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
 function generateToken() {
     return crypto.randomBytes(5).toString('hex'); // 10 chars e.g. "a3f9b2c1d4"
+}
+
+let titleLookupWarned = false;
+async function lookupProjectTitle(pool, jobNumber) {
+    try {
+        const { rows } = await pool.query(
+            "SELECT project_description FROM employee_master_data WHERE job_number = $1 AND COALESCE(TRIM(project_description), '') <> '' LIMIT 1",
+            [jobNumber]
+        );
+        return rows.length ? String(rows[0].project_description).trim() : '';
+    } catch (err) {
+        if (!titleLookupWarned) {
+            titleLookupWarned = true;
+            console.warn('Project title lookup skipped (column missing?):', err.message);
+        }
+        return '';
+    }
 }
 
 function fixUrl(url) {
@@ -37,7 +56,8 @@ router.get('/resolve/:token', async (req, res) => {
         if (rows[0].expires_at && new Date(rows[0].expires_at) < new Date()) {
             return res.status(410).json({ error: 'QR Code หมดอายุแล้ว กรุณาขอ QR Code ใหม่จากเจ้าหน้าที่' });
         }
-        res.json(rows[0]);
+        const project_title = await lookupProjectTitle(pool, rows[0].project_name);
+        res.json({ ...rows[0], project_title });
     } catch (err) {
         console.error('Resolve token failed:', err);
         res.status(500).json({ error: 'Failed to resolve token' });
@@ -69,7 +89,7 @@ router.post('/', async (req, res) => {
             }
             const token = generateToken();
             const shortUrl = buildShortUrl(token);
-            const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 1 day
+            const expiresAt = new Date(Date.now() + QR_VALID_MS);
             const { rows } = await pool.query(
                 `INSERT INTO qr_logs (employee_id, employee_name, project_name, customer_name, generated_url, scan_token, expires_at, user_agent)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, created_at, scan_token`,

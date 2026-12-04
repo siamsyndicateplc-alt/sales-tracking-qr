@@ -93,6 +93,7 @@
       const spinner = document.getElementById('scanSpinner');
 
       let empId, empName, project, customer;
+      let projectTitle = '';
 
       // New: short token mode
       const shortToken = params.get('t');
@@ -112,6 +113,7 @@
           empName = d.employee_name;
           project = d.project_name;
           customer = d.customer_name;
+          projectTitle = String(d.project_title || '').trim().slice(0, 150);
         } catch {
           errorEl.hidden = false;
           errorEl.textContent = 'ไม่สามารถโหลดข้อมูลได้ กรุณาลองใหม่อีกครั้ง';
@@ -151,6 +153,7 @@
           emp_id: empId,
           emp_name: empName,
           project: project,
+          project_title: projectTitle,
           customer: customer,
           scanned_at: Date.now(),
           expires_at: Date.now() + (4 * 60 * 60 * 1000),
@@ -170,6 +173,7 @@
         emp_id: empId,
         emp_name: empName,
         project: project,
+        project_title: projectTitle,
         customer: customer,
         scanned_at: Date.now(),
         expires_at: Date.now() + (4 * 60 * 60 * 1000)

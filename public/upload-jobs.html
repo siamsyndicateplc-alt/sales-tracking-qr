@@ -110,6 +110,7 @@
   <div class="tabs">
     <button class="tab-btn active" data-tab="import">📥 นำเข้างาน (Excel)</button>
     <button class="tab-btn" data-tab="employees">👤 จัดการพนักงาน</button>
+    <button class="tab-btn" data-tab="projects">📝 อัปเดตชื่อโครงการ</button>
   </div>
 
   <!-- TAB: IMPORT -->
@@ -155,6 +156,51 @@
           <button class="btn btn-primary" id="btnConfirm" onclick="doConfirm()">✅ ยืนยัน Import</button>
           <button class="btn btn-outline" onclick="resetImport()">ยกเลิก</button>
           <span id="confirmMsg" style="font-size:13px;color:var(--muted)"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB: PROJECT NAMES -->
+  <div id="tab-projects" class="tab-pane">
+    <div class="card">
+      <h2>อัปเดตชื่อโครงการ (project_name)</h2>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:14px;line-height:1.6">
+        ไฟล์ (.xlsx / .csv) ต้องมีคอลัมน์ <b>job_number</b> และ <b>project_name</b> ระบบจะอัปเดตเฉพาะงานที่มีอยู่แล้วในระบบ ไม่เพิ่มหรือลบงาน และชื่อที่ว่างในไฟล์จะไม่ทับชื่อเดิม
+      </p>
+      <div class="file-drop" id="drop-proj" onclick="document.getElementById('proj_file').click()">
+        <input type="file" id="proj_file" accept=".xlsx,.xls,.csv">
+        <div class="icon">📝</div>
+        <div>คลิกเพื่อเลือกไฟล์ หรือ ลากวางที่นี่</div>
+        <div class="file-name" id="proj-name"></div>
+      </div>
+      <div id="projMsg" style="margin-top:12px;min-height:24px"></div>
+      <button class="btn btn-outline" id="btnProjPreview" onclick="doProjPreview()">🔍 ดู Preview ก่อนอัปเดต</button>
+    </div>
+
+    <div id="projPreviewSection" style="display:none">
+      <div class="card">
+        <h2>Preview การอัปเดตชื่อโครงการ</h2>
+        <div class="stat-row" id="projStatRow"></div>
+        <div id="projNotes"></div>
+        <div id="projChangesWrap" style="display:none">
+          <div style="font-size:13px;font-weight:600;margin:12px 0 8px">ชื่อที่จะถูกเปลี่ยน (ชื่อเดิม → ชื่อใหม่)</div>
+          <div class="tbl-wrap"><table>
+            <thead><tr><th>Job Number</th><th>ชื่อเดิม</th><th>ชื่อใหม่</th></tr></thead>
+            <tbody id="projChangesBody"></tbody>
+          </table></div>
+        </div>
+        <div id="projFillsWrap" style="display:none">
+          <div style="font-size:13px;font-weight:600;margin:12px 0 8px">ตัวอย่างชื่อที่จะเติม (งานที่ยังไม่มีชื่อ)</div>
+          <div class="tbl-wrap"><table>
+            <thead><tr><th>Job Number</th><th>ชื่อโครงการ</th></tr></thead>
+            <tbody id="projFillsBody"></tbody>
+          </table></div>
+        </div>
+        <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button class="btn btn-primary" id="btnProjConfirm" onclick="doProjConfirm()">✅ ยืนยันอัปเดต</button>
+          <button class="btn btn-outline" onclick="resetProj()">ยกเลิก</button>
+          <span id="projConfirmMsg" style="font-size:13px;color:var(--muted)"></span>
         </div>
       </div>
     </div>
@@ -232,6 +278,85 @@ function showFile(drop, nameId, name) {
 }
 setupDrop('drop-jobs', 'jobs_file', 'jobs-name');
 setupDrop('drop-sales', 'sales_file', 'sales-name');
+setupDrop('drop-proj', 'proj_file', 'proj-name');
+
+// Project names update
+async function postProjectFile(url) {
+  const f = document.getElementById('proj_file').files[0];
+  if (!f) throw new Error('กรุณาเลือกไฟล์ก่อน');
+  const fd = new FormData();
+  fd.append('projects_file', f);
+  const res = await fetch(url, { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'เกิดข้อผิดพลาด');
+  return data;
+}
+
+async function doProjPreview() {
+  const btn = document.getElementById('btnProjPreview');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> กำลังประมวลผล...';
+  showMsg('projMsg', '', '');
+  document.getElementById('projPreviewSection').style.display = 'none';
+  try {
+    const data = await postProjectFile('/api/import/projects/preview');
+    renderProjPreview(data);
+    document.getElementById('projPreviewSection').style.display = 'block';
+    document.getElementById('projPreviewSection').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) {
+    showMsg('projMsg', 'error', esc(e.message));
+  } finally {
+    btn.disabled = false; btn.textContent = '🔍 ดู Preview ก่อนอัปเดต';
+  }
+}
+
+function renderProjPreview(d) {
+  document.getElementById('projStatRow').innerHTML = `
+    <div class="stat new"><div class="num">${d.fill_count}</div><div class="lbl">เติมชื่อใหม่</div></div>
+    <div class="stat dup"><div class="num">${d.changed_count}</div><div class="lbl">เปลี่ยนชื่อเดิม</div></div>
+    <div class="stat skip"><div class="num">${d.same_count}</div><div class="lbl">เหมือนเดิม (ข้าม)</div></div>
+    <div class="stat skip"><div class="num">${d.not_found_count}</div><div class="lbl">ไม่พบเลข JOB ในระบบ</div></div>
+    <div class="stat skip"><div class="num">${d.no_name_jobs}</div><div class="lbl">งานในไฟล์ที่ไม่มีชื่อ</div></div>
+    <div class="stat dup"><div class="num">${d.conflict_count}</div><div class="lbl">ชื่อในไฟล์ขัดกัน (ข้าม)</div></div>`;
+  let notes = '';
+  if (d.conflict_count > 0) {
+    notes += `<div class="alert alert-warn">⚠️ เลข JOB ที่มีหลายชื่อไม่ตรงกันในไฟล์ (จะไม่ถูกอัปเดต ให้ทีมเลือกชื่อเดียว): ${d.conflicts.map(c => `<b>${esc(c.job_number)}</b> (${c.names.map(esc).join(' / ')})`).join(', ')}</div>`;
+  }
+  if (d.not_found_count > 0) {
+    notes += `<div class="alert alert-warn">ℹ️ เลข JOB ที่ไม่มีในระบบ (ข้าม) ตัวอย่าง: ${d.not_found.map(n => `<b>${esc(n.job_number)}</b>`).join(', ')}</div>`;
+  }
+  document.getElementById('projNotes').innerHTML = notes;
+  document.getElementById('projChangesWrap').style.display = d.changes.length ? 'block' : 'none';
+  document.getElementById('projChangesBody').innerHTML = d.changes.map(c =>
+    `<tr><td style="font-weight:500">${esc(c.job_number)}</td><td>${esc(c.old)}</td><td>${esc(c.new)}</td></tr>`).join('');
+  document.getElementById('projFillsWrap').style.display = d.fills.length ? 'block' : 'none';
+  document.getElementById('projFillsBody').innerHTML = d.fills.map(f =>
+    `<tr><td style="font-weight:500">${esc(f.job_number)}</td><td>${esc(f.new)}</td></tr>`).join('');
+  document.getElementById('btnProjConfirm').disabled = (d.fill_count + d.changed_count) === 0;
+  document.getElementById('projConfirmMsg').textContent = (d.fill_count + d.changed_count) === 0 ? 'ไม่มีอะไรต้องอัปเดต' : '';
+}
+
+async function doProjConfirm() {
+  const btn = document.getElementById('btnProjConfirm');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> กำลังอัปเดต...';
+  document.getElementById('projConfirmMsg').textContent = '';
+  try {
+    const data = await postProjectFile('/api/import/projects/confirm');
+    document.getElementById('projPreviewSection').style.display = 'none';
+    showMsg('projMsg', 'success', `✅ อัปเดตสำเร็จ ${data.updated_jobs} งาน (เติมใหม่ ${data.fill_count} | เปลี่ยนชื่อ ${data.changed_count})`);
+    resetProjFile();
+  } catch (e) {
+    document.getElementById('projConfirmMsg').textContent = '❌ ' + e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = '✅ ยืนยันอัปเดต';
+  }
+}
+
+function resetProj() { document.getElementById('projPreviewSection').style.display = 'none'; }
+function resetProjFile() {
+  document.getElementById('proj_file').value = '';
+  document.getElementById('proj-name').textContent = '';
+  document.getElementById('drop-proj').classList.remove('has-file');
+}
 
 // Store FormData for confirm step
 let _previewFiles = null;

@@ -7,7 +7,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 1. Retrieve Session Data from LocalStorage
     let empId, empName, project, customer;
-    
+    let projectTitle = '';
+
     try {
         const sessionStr = localStorage.getItem('sst_session');
         if (sessionStr) {
@@ -16,6 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
             empName = sanitizeString(session.emp_name);
             project = sanitizeString(session.project);
             customer = sanitizeString(session.customer);
+            projectTitle = String(session.project_title || '').trim().slice(0, 150);
         } else {
             // Fallback to URL Parameters (just in case they accessed directly)
             const params = new URLSearchParams(window.location.search);
@@ -41,7 +43,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
         // Populate info badge
         document.getElementById('empName').textContent = empName;
-        document.getElementById('projectName').textContent = project || '-';
+        document.getElementById('projectName').textContent = projectTitle || project || '-';
         document.getElementById('customerName').textContent = customer || '-';
         
         // Check if already completed (3s timeout — show form on slow/failed response)
