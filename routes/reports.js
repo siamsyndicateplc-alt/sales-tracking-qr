@@ -63,7 +63,7 @@ function chartAxis(range) {
 }
 
 function parsePaging(query) {
-    const pageSize = Math.min(Math.max(parseInt(query.page_size, 10) || 30, 1), 100);
+    const pageSize = Math.min(Math.max(parseInt(query.page_size, 10) || 100, 1), 100);
     const page = Math.max(parseInt(query.page, 10) || 1, 1);
     return { page, pageSize, offset: (page - 1) * pageSize };
 }
@@ -215,8 +215,8 @@ router.get('/summary', async (req, res) => {
             percent: total > 0 ? Math.round((counts[opt] / total) * 1000) / 10 : 0
         }));
 
-        const recentFeedback = surveys
-            .filter(s => s.improvements_other && s.improvements_other.trim())
+        const feedbackAll = surveys.filter(s => s.improvements_other && s.improvements_other.trim());
+        const recentFeedback = feedbackAll
             .slice(0, 10)
             .map(s => ({
                 submitted_at: s.submitted_at,
@@ -248,6 +248,7 @@ router.get('/summary', async (req, res) => {
             avg_per_question: avgPerQuestion,
             improvement_breakdown: improvementBreakdown,
             recent_feedback: recentFeedback,
+            feedback_total: feedbackAll.length,
             recent_surveys: recentSurveys,
             daily_counts: dailyCounts,
             chart_days: axis.days,
@@ -288,6 +289,38 @@ router.get('/surveys', async (req, res) => {
     } catch (err) {
         console.error('Surveys list error:', err);
         res.status(500).json({ error: 'Failed to load surveys' });
+    }
+});
+
+// GET /api/reports/feedback?from&to&days&employee_id&q&page&page_size — paged "additional comments" from customers
+router.get('/feedback', async (req, res) => {
+    try {
+        const range = resolveRange(req.query);
+        const employeeId = req.query.employee_id || '';
+        const q = searchTerm(req.query);
+        const { page, pageSize, offset } = parsePaging(req.query);
+
+        const args = [];
+        const conds = ["improvements_other IS NOT NULL", "TRIM(improvements_other) <> ''"];
+        if (employeeId) { args.push(employeeId); conds.push(`employee_id = $${args.length}`); }
+        addRangeConditions('submitted_at', range, conds, args);
+        if (q) {
+            args.push(`%${escapeLike(q)}%`);
+            const p = `$${args.length}`;
+            conds.push(`(improvements_other ILIKE ${p} OR customer_name ILIKE ${p} OR project_name ILIKE ${p} OR employee_name ILIKE ${p})`);
+        }
+        const where = `WHERE ${conds.join(' AND ')}`;
+
+        const countRes = await pool.query(`SELECT COUNT(*)::int AS total FROM survey_results ${where}`, args);
+        const rowsRes = await pool.query(
+            `SELECT submitted_at, employee_id, employee_name, project_name, customer_name, improvements_other AS text
+             FROM survey_results ${where} ORDER BY submitted_at DESC LIMIT ${pageSize} OFFSET ${offset}`,
+            args
+        );
+        res.json({ rows: rowsRes.rows, total: countRes.rows[0].total, page, page_size: pageSize });
+    } catch (err) {
+        console.error('Feedback list error:', err);
+        res.status(500).json({ error: 'Failed to load feedback' });
     }
 });
 

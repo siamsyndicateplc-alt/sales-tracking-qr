@@ -310,7 +310,7 @@ tbody td{padding:9px 10px;vertical-align:middle}
       <div id="empRank"><div class="loading"><div class="spinner"></div></div></div>
     </div>
     <div class="card">
-      <div class="card-title"><span class="cdot" style="background:#EF4444"></span>ความคิดเห็นเพิ่มเติม</div>
+      <div class="card-title"><span class="cdot" style="background:#EF4444"></span>ความคิดเห็นเพิ่มเติม<button class="link-btn" id="feedbackAllBtn" onclick="openList('feedback')" style="display:none">ดูทั้งหมด</button></div>
       <div id="feedbackSection"><div class="loading"><div class="spinner"></div></div></div>
     </div>
     <div class="card">
@@ -485,6 +485,10 @@ function render(d) {
       <div class="td2" style="margin-top:3px">${esc(f.customer_name)} · ${fmtDate(f.submitted_at)}</div>
     </div>`
   ).join('') : '<div style="color:var(--text-3);font-size:12px;padding:8px 0">ไม่มีความคิดเห็นเพิ่มเติม</div>';
+  const fbBtn = document.getElementById('feedbackAllBtn');
+  const fbTotal = d.feedback_total || 0;
+  fbBtn.style.display = fbTotal > fb.length ? '' : 'none';
+  fbBtn.textContent = `ดูทั้งหมด (${fbTotal.toLocaleString()})`;
 
   // Pending
   const pending = (d.pending_customers || []).slice(0,10);
@@ -667,13 +671,23 @@ function showToast(title, sub) {
 function exportCsv() { window.location.href = '/api/reports/export-csv'; }
 
 // ── LIST MODAL (ดูทั้งหมด) ──
-const LIST_PAGE_SIZE = 30;
+const LIST_PAGE_SIZE = 100;
 const lm = { kind: '', page: 1, q: '', total: 0, seq: 0, timer: null };
 const LIST_DEF = {
   surveys: {
     title: 'ผลสำรวจทั้งหมด',
     head: ['ลูกค้า / โปรเจกต์', 'พนักงาน', 'Q1', 'Q2', 'Q3', 'เฉลี่ย', 'PDPA', 'วันที่'],
     row: surveyRowHtml
+  },
+  feedback: {
+    title: 'ความคิดเห็นเพิ่มเติมทั้งหมด',
+    head: ['ความคิดเห็น', 'ลูกค้า / โปรเจกต์', 'พนักงาน', 'วันที่'],
+    row: f => `<tr>
+        <td style="min-width:220px;white-space:normal">${esc(f.text)}</td>
+        <td><div style="font-weight:500">${esc(f.customer_name || '–')}</div><div class="td2">${esc(f.project_name || '')}</div></td>
+        <td><div>${esc(f.employee_name || '–')}</div><div class="td2">${esc(f.employee_id || '')}</div></td>
+        <td style="color:var(--text-3);white-space:nowrap;font-size:12px">${fmtDate(f.submitted_at)}</td>
+      </tr>`
   },
   pending: {
     title: 'รอตอบแบบสำรวจ',
