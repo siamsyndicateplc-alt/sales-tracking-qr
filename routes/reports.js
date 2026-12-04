@@ -225,7 +225,7 @@ router.get('/summary', async (req, res) => {
                 text: s.improvements_other
             }));
 
-        const recentSurveys = surveys.slice(0, 30).map(s => ({
+        const recentSurveys = surveys.slice(0, 10).map(s => ({
             submitted_at: s.submitted_at,
             employee_id: s.employee_id,
             employee_name: s.employee_name,
