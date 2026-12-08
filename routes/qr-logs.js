@@ -12,7 +12,7 @@ let titleLookupWarned = false;
 async function lookupProjectTitle(pool, jobNumber) {
     try {
         const { rows } = await pool.query(
-            "SELECT project_description FROM employee_master_data WHERE job_number = $1 AND COALESCE(TRIM(project_description), '') <> '' LIMIT 1",
+            "SELECT project_description FROM employee_master_data WHERE job_number = $1 AND COALESCE(TRIM(project_description), '') <> '' ORDER BY LENGTH(project_description) DESC, project_description LIMIT 1",
             [jobNumber]
         );
         return rows.length ? String(rows[0].project_description).trim() : '';

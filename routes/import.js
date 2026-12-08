@@ -263,21 +263,26 @@ function parseProjectNames(buffer) {
 
 async function classifyProjectNames(parsed) {
     const jobs = Array.from(parsed.names.keys());
-    const current = new Map();
+    // A job can have several rows (one per employee), so look at every row, not just one value per job
+    const current = new Map(); // job -> array of current descriptions (one per row, trimmed)
     for (let i = 0; i < jobs.length; i += 5000) {
         const { rows } = await pool.query(
-            "SELECT job_number, MAX(COALESCE(project_description, '')) AS cur FROM employee_master_data WHERE job_number = ANY($1::text[]) GROUP BY job_number",
+            "SELECT job_number, COALESCE(project_description, '') AS cur FROM employee_master_data WHERE job_number = ANY($1::text[])",
             [jobs.slice(i, i + 5000)]
         );
-        for (const r of rows) current.set(r.job_number, r.cur);
+        for (const r of rows) {
+            if (!current.has(r.job_number)) current.set(r.job_number, []);
+            current.get(r.job_number).push(String(r.cur || '').trim());
+        }
     }
     const fill = [], changed = [], same = [], notFound = [];
     for (const [job, name] of parsed.names) {
-        if (!current.has(job)) { notFound.push({ job_number: job, project_name: name }); continue; }
-        const cur = String(current.get(job) || '').trim();
-        if (!cur) fill.push({ job_number: job, new: name });
-        else if (cur === name) same.push(job);
-        else changed.push({ job_number: job, old: cur, new: name });
+        const curs = current.get(job);
+        if (!curs) { notFound.push({ job_number: job, project_name: name }); continue; }
+        if (curs.every(c => c === name)) { same.push(job); continue; }
+        const old = curs.find(c => c && c !== name); // a non-empty, different name
+        if (old) changed.push({ job_number: job, old, new: name });
+        else fill.push({ job_number: job, new: name }); // only empty rows (or rows already equal) need filling
     }
     return { fill, changed, same, notFound };
 }
