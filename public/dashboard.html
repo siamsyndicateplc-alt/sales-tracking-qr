@@ -73,6 +73,10 @@ body{font-family:'IBM Plex Sans Thai','IBM Plex Sans',system-ui,sans-serif;backg
 .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:16px}
 @media(max-width:900px){.g31{grid-template-columns:1fr}}
 @media(max-width:700px){.g2,.g3{grid-template-columns:1fr}}
+/* public (no login) view: admin-only parts are hidden here AND not sent by the server */
+.public-mode .admin-only{display:none!important}
+.public-mode .g3{grid-template-columns:1fr}
+a.nav-btn{text-decoration:none;display:inline-flex;align-items:center}
 
 .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;box-shadow:var(--shadow)}
 .card-title{font-size:13px;font-weight:600;color:var(--text);margin-bottom:14px;display:flex;align-items:center;gap:7px}
@@ -203,8 +207,9 @@ tbody td{padding:9px 10px;vertical-align:middle}
       <div class="dot off" id="liveDot"></div>
       <span id="liveText">กำลังเชื่อมต่อ...</span>
     </div>
-    <button class="nav-btn" onclick="exportCsv()">Export CSV</button>
+    <button class="nav-btn admin-only" onclick="exportCsv()">Export CSV</button>
     <button class="nav-btn" onclick="refreshData()">รีเฟรช</button>
+    <a class="nav-btn public-only" href="/dashboard-admin" id="adminLink">แอดมิน</a>
   </div>
 </nav>
 
@@ -238,9 +243,9 @@ tbody td{padding:9px 10px;vertical-align:middle}
       <button class="filter-btn" onclick="applyCustomRange()">ดูช่วงนี้</button>
       <button class="filter-btn" id="rangeClear" onclick="clearCustomRange()" style="display:none">ล้าง</button>
     </div>
-    <div class="filter-sep"></div>
-    <span class="filter-lbl">พนักงาน:</span>
-    <select class="filter-select" id="empFilter" onchange="setEmployee(this)">
+    <div class="filter-sep admin-only"></div>
+    <span class="filter-lbl admin-only">พนักงาน:</span>
+    <select class="filter-select admin-only" id="empFilter" onchange="setEmployee(this)">
       <option value="">— ทุกคน —</option>
     </select>
   </div>
@@ -305,7 +310,7 @@ tbody td{padding:9px 10px;vertical-align:middle}
 
   <!-- ROW 4: EMP + IMPROVE + PENDING -->
   <div class="g3">
-    <div class="card">
+    <div class="card admin-only">
       <div class="card-title"><span class="cdot" style="background:var(--accent)"></span>อันดับพนักงาน</div>
       <div id="empRank"><div class="loading"><div class="spinner"></div></div></div>
     </div>
@@ -313,7 +318,7 @@ tbody td{padding:9px 10px;vertical-align:middle}
       <div class="card-title"><span class="cdot" style="background:#EF4444"></span>ความคิดเห็นเพิ่มเติม<button class="link-btn" id="feedbackAllBtn" onclick="openList('feedback')" style="display:none">ดูทั้งหมด</button></div>
       <div id="feedbackSection"><div class="loading"><div class="spinner"></div></div></div>
     </div>
-    <div class="card">
+    <div class="card admin-only">
       <div class="card-title"><span class="cdot" style="background:var(--warn)"></span>รอตอบแบบสำรวจ<button class="link-btn" id="pendingAllBtn" onclick="openList('pending')" style="display:none">ดูทั้งหมด</button></div>
       <div id="pendingSection"><div class="loading"><div class="spinner"></div></div></div>
     </div>
@@ -347,6 +352,12 @@ tbody td{padding:9px 10px;vertical-align:middle}
 </div>
 
 <script>
+// Admin = the page served behind the login at /dashboard-admin; anything else is the limited public view.
+// (Only changes what is drawn: the public API never sends the hidden data anyway.)
+const IS_ADMIN = location.pathname.replace(/\/+$/, '') === '/dashboard-admin';
+document.body.classList.toggle('public-mode', !IS_ADMIN);
+if (IS_ADMIN) document.querySelectorAll('.public-only').forEach(el => { el.style.display = 'none'; });
+
 // ── CHART SETUP ──
 const isDark = () => document.documentElement.dataset.theme === 'dark' ||
   (!document.documentElement.dataset.theme && window.matchMedia('(prefers-color-scheme:dark)').matches);
@@ -507,6 +518,9 @@ function render(d) {
   pendBtn.style.display = pendTotal > pending.length ? '' : 'none';
   pendBtn.textContent = `ดูทั้งหมด (${pendTotal.toLocaleString()})`;
 
+  // "view all" lists use admin-only APIs, so the public view never shows those buttons
+  if (!IS_ADMIN) ['surveyAllBtn', 'feedbackAllBtn', 'pendingAllBtn'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+
   // Last updated
   document.getElementById('lastUpdated').textContent = new Date().toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok' });
 }
@@ -587,7 +601,7 @@ function populateEmpDropdown(list) {
 // ── FETCH DATA ──
 async function fetchData() {
   try {
-    const r = await fetch('/api/reports/summary?' + filterParams().toString());
+    const r = await fetch((IS_ADMIN ? '/api/reports/summary?' : '/api/reports/public-summary?') + filterParams().toString());
     if (!r.ok) throw new Error('fetch failed');
     const d = await r.json();
     if (d.employee_list) populateEmpDropdown(d.employee_list);
@@ -770,7 +784,14 @@ document.addEventListener('keydown', (e) => {
 
 // ── INIT ──
 fetchData();
-connectWS();
+if (IS_ADMIN) {
+  connectWS();
+} else {
+  // public view: no live socket (needs the admin token), refresh every minute instead
+  setLive(true);
+  document.getElementById('liveText').textContent = 'ดูอย่างเดียว';
+  setInterval(fetchData, 60000);
+}
 </script>
 </body>
 </html>

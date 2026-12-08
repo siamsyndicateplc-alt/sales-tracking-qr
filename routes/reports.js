@@ -3,11 +3,13 @@ const router = express.Router();
 const pool = require('../db/pg-client');
 const basicAuth = require('express-basic-auth');
 
-router.use(basicAuth({
+const adminAuth = basicAuth({
     users: { [process.env.DASHBOARD_USER || 'admin']: process.env.DASHBOARD_PASS || 'sstadmin2026' },
     challenge: true,
-    realm: 'SST Dashboard'
-}));
+    realm: 'SST Admin' // same realm as the /dashboard-admin page, so the browser asks for the password only once
+});
+// Everything under /api/reports needs the admin login, except the limited public summary
+router.use((req, res, next) => (req.path === '/public-summary' ? next() : adminAuth(req, res, next)));
 
 // ===== Date range / paging helpers =====
 // Range comes from either ?from=YYYY-MM-DD&to=YYYY-MM-DD (Bangkok dates, inclusive) or ?days=N|all
@@ -114,10 +116,11 @@ router.get('/ws-token', (req, res) => {
     }
 });
 
-router.get('/summary', async (req, res) => {
-    try {
-        const range = resolveRange(req.query);
-        const employeeId = req.query.employee_id || '';
+// Full dashboard data (admin). The public endpoint below reuses it and keeps only whitelisted fields.
+async function buildSummary(query) {
+    {
+        const range = resolveRange(query);
+        const employeeId = query.employee_id || '';
 
         const surveyArgs = [];
         const surveyConds = [];
@@ -240,7 +243,7 @@ router.get('/summary', async (req, res) => {
             contact_phone: s.contact_phone
         }));
 
-        res.json({
+        return {
             totals: { qr_created: qrCreated, survey_completed: surveyCompleted, response_rate: responseRate, avg_score: avgScore, overall_distribution: overallDistribution, overall_total_scores: allScores.length },
             by_employee: byEmployee,
             pending_customers: pendingAll.slice(0, 20),
@@ -253,9 +256,41 @@ router.get('/summary', async (req, res) => {
             daily_counts: dailyCounts,
             chart_days: axis.days,
             employee_list: employeeList
-        });
+        };
+    }
+}
+
+router.get('/summary', async (req, res) => {
+    try {
+        res.json(await buildSummary(req.query));
     } catch (err) {
         console.error('Dashboard summary error:', err);
+        res.status(500).json({ error: 'Failed to load summary' });
+    }
+});
+
+// GET /api/reports/public-summary — no login. Whitelist only: no employee ranking, no pending list,
+// no employee list/filter, no contact details. (Date range filters work; employee_id is ignored.)
+router.get('/public-summary', async (req, res) => {
+    try {
+        const { employee_id, ...query } = req.query; // eslint-disable-line no-unused-vars
+        const d = await buildSummary(query);
+        res.set('Cache-Control', 'no-store');
+        res.json({
+            totals: d.totals,
+            avg_per_question: d.avg_per_question,
+            improvement_breakdown: d.improvement_breakdown,
+            recent_feedback: d.recent_feedback.map(f => ({ submitted_at: f.submitted_at, customer_name: f.customer_name, text: f.text })),
+            recent_surveys: d.recent_surveys.map(s => ({
+                submitted_at: s.submitted_at, employee_id: s.employee_id, employee_name: s.employee_name,
+                project_name: s.project_name, customer_name: s.customer_name,
+                score_q1: s.score_q1, score_q2: s.score_q2, score_q3: s.score_q3, pdpa_consent_1: s.pdpa_consent_1
+            })),
+            daily_counts: d.daily_counts,
+            chart_days: d.chart_days
+        });
+    } catch (err) {
+        console.error('Public summary error:', err);
         res.status(500).json({ error: 'Failed to load summary' });
     }
 });
@@ -353,18 +388,18 @@ function toThaiTimeString(isoString) {
 router.get('/export-csv', async (req, res) => {
     try {
         const { rows: surveys } = await pool.query('SELECT * FROM survey_results ORDER BY submitted_at DESC');
-        const headers = ['submitted_at','employee_id','employee_name','project_name','customer_name','score_q1','score_q2','score_q3','score_q4','avg_score','improvements','improvements_other','contact_name','contact_phone','contact_email'];
+        // No customer name / contact name / phone / email in the export
+        const headers = ['submitted_at','employee_id','employee_name','project_name','score_q1','score_q2','score_q3','score_q4','avg_score','improvements','improvements_other'];
         let csv = headers.join(',') + '\n';
         surveys.forEach(s => {
             const scores = ['q1','q2','q3','q4'].map(q => parseFloat(s[`score_${q}`]) || 0);
             const avg = scores.reduce((a,b) => a+b, 0) / 4;
             csv += [
                 toThaiTimeString(s.submitted_at), s.employee_id, s.employee_name,
-                s.project_name, s.customer_name,
+                s.project_name,
                 s.score_q1, s.score_q2, s.score_q3, s.score_q4, avg.toFixed(2),
                 `"${(s.improvements||'').replace(/"/g,'""')}"`,
-                `"${(s.improvements_other||'').replace(/"/g,'""')}"`,
-                s.contact_name||'', s.contact_phone||'', s.contact_email||''
+                `"${(s.improvements_other||'').replace(/"/g,'""')}"`
             ].join(',') + '\n';
         });
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');

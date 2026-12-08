@@ -62,7 +62,9 @@ const adminAuth = basicAuth({
     challenge: true,
     realm: 'SST Admin'
 });
-app.use('/dashboard.html', adminAuth);
+// /dashboard.html is public (limited view, uses /api/reports/public-summary).
+// The full dashboard is the same page served behind the admin login at /dashboard-admin.
+app.get('/dashboard-admin', adminAuth, (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
 app.use('/upload-jobs.html', adminAuth);
 app.use('/api/import', adminAuth);
 
