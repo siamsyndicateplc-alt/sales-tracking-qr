@@ -385,22 +385,53 @@ function toThaiTimeString(isoString) {
     catch { return isoString; }
 }
 
+// One CSV cell: quote when needed, and defuse spreadsheet formulas (=, +, -, @) typed by customers
+function csvCell(v) {
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
 router.get('/export-csv', async (req, res) => {
     try {
         const { rows: surveys } = await pool.query('SELECT * FROM survey_results ORDER BY submitted_at DESC');
-        // No customer name / contact name / phone / email in the export
-        const headers = ['submitted_at','employee_id','employee_name','project_name','score_q1','score_q2','score_q3','score_q4','avg_score','improvements','improvements_other'];
+
+        // Extra score context: employee department and the project display name (both optional lookups)
+        const deptByEmp = new Map();
+        try {
+            const { rows } = await pool.query('SELECT emp_id, sst_id, department FROM employees');
+            for (const e of rows) {
+                if (e.sst_id) deptByEmp.set(e.sst_id, e.department || '');
+                if (e.emp_id && !deptByEmp.has(e.emp_id)) deptByEmp.set(e.emp_id, e.department || '');
+            }
+        } catch (e) { console.warn('Export: department lookup skipped:', e.message); }
+        const titleByJob = new Map();
+        try {
+            const jobs = Array.from(new Set(surveys.map(s => s.project_name).filter(Boolean)));
+            for (let i = 0; i < jobs.length; i += 5000) {
+                const { rows } = await pool.query(
+                    "SELECT job_number, MAX(COALESCE(project_description, '')) AS title FROM employee_master_data WHERE job_number = ANY($1::text[]) GROUP BY job_number",
+                    [jobs.slice(i, i + 5000)]
+                );
+                for (const r of rows) titleByJob.set(r.job_number, r.title || '');
+            }
+        } catch (e) { console.warn('Export: project title lookup skipped:', e.message); }
+
+        // All score-related data. Not included: customer name, contact name, phone, email.
+        // (score_q4 is left out: the form always sends 0 for it. The average uses Q1-Q3, same as the dashboard.)
+        const headers = ['submitted_at','employee_id','employee_name','department','project_name','project_title','score_q1','score_q2','score_q3','avg_score','improvements','improvements_other','pdpa_consent_1','pdpa_consent_2'];
         let csv = headers.join(',') + '\n';
         surveys.forEach(s => {
-            const scores = ['q1','q2','q3','q4'].map(q => parseFloat(s[`score_${q}`]) || 0);
-            const avg = scores.reduce((a,b) => a+b, 0) / 4;
+            const scores = ['q1','q2','q3'].map(q => parseFloat(s[`score_${q}`]) || 0);
+            const avg = scores.reduce((a,b) => a+b, 0) / 3;
             csv += [
                 toThaiTimeString(s.submitted_at), s.employee_id, s.employee_name,
-                s.project_name,
-                s.score_q1, s.score_q2, s.score_q3, s.score_q4, avg.toFixed(2),
-                `"${(s.improvements||'').replace(/"/g,'""')}"`,
-                `"${(s.improvements_other||'').replace(/"/g,'""')}"`
-            ].join(',') + '\n';
+                deptByEmp.get(s.employee_id) || '',
+                s.project_name, titleByJob.get(s.project_name) || '',
+                s.score_q1, s.score_q2, s.score_q3, avg.toFixed(2),
+                s.improvements, s.improvements_other,
+                s.pdpa_consent_1, s.pdpa_consent_2
+            ].map(csvCell).join(',') + '\n';
         });
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', `attachment; filename=survey_${Date.now()}.csv`);
