@@ -208,9 +208,7 @@ tbody td{padding:9px 10px;vertical-align:middle}
       <span id="liveText">กำลังเชื่อมต่อ...</span>
     </div>
     <button class="nav-btn admin-only" onclick="exportCsv()">Export CSV</button>
-    <button class="nav-btn" onclick="refreshData()">รีเฟรช</button>
-    <a class="nav-btn public-only" href="/dashboard-admin" id="adminLink">แอดมิน</a>
-  </div>
+    <button class="nav-btn" onclick="refreshData()">รีเฟรช</button>  </div>
 </nav>
 
 <!-- TOAST -->
@@ -356,8 +354,6 @@ tbody td{padding:9px 10px;vertical-align:middle}
 // (Only changes what is drawn: the public API never sends the hidden data anyway.)
 const IS_ADMIN = location.pathname.replace(/\/+$/, '') === '/dashboard-admin';
 document.body.classList.toggle('public-mode', !IS_ADMIN);
-if (IS_ADMIN) document.querySelectorAll('.public-only').forEach(el => { el.style.display = 'none'; });
-
 // ── CHART SETUP ──
 const isDark = () => document.documentElement.dataset.theme === 'dark' ||
   (!document.documentElement.dataset.theme && window.matchMedia('(prefers-color-scheme:dark)').matches);
