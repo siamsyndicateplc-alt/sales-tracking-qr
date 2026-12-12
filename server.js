@@ -106,6 +106,7 @@ app.use('/api/webhook', webhookRouter);
 app.use('/api/import', importRouter); // auth applied above via adminAuth middleware
 const catalogApi = require('./routes/catalog-api');
 app.use('/api/catalog-admin', catalogApi.admin);
+app.use('/api/catalog-restricted', catalogApi.restrictedWebAuth, catalogRouter.restricted.router); // restricted key as Basic-auth password
 app.use('/api/v1', catalogApi.v1); // external apps: API key auth inside
 app.use('/api/catalog', catalogRouter); // auth applied above via catalogAuth
 app.use('/api/config', configLimiter);

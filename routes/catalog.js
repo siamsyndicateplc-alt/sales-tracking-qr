@@ -4,10 +4,9 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const pool = require('../db/dw-client');
+const stdPool = require('../db/dw-client');
+const restrictedPool = require('../db/dw-restricted-client');
 
-const router = express.Router();
-const SCHEMA = 'catalog';
 const MAX_ROWS = parseInt(process.env.CATALOG_MAX_ROWS) || 300000;
 const FETCH_SIZE = 5000;
 const LOG_FILE = path.join(__dirname, '..', 'logs', 'catalog-downloads.log');
@@ -39,66 +38,6 @@ const DATE_PREF = ['posting_date', 'order_date', 'event_date', 'ot_request_date'
 const qi = (s) => '"' + String(s).replace(/"/g, '""') + '"';
 const sourceOf = (n) => (SOURCES.find(([re]) => re.test(n)) || [null, 'อื่นๆ'])[1];
 
-// --- metadata cache (columns come from the DB; refreshed every 10 min) ---
-let meta = null, metaAt = 0;
-async function getMeta() {
-    if (meta && Date.now() - metaAt < 10 * 60 * 1000) return meta;
-    const { rows } = await pool.query(
-        `SELECT table_name, column_name, data_type
-           FROM information_schema.columns
-          WHERE table_schema = $1
-          ORDER BY table_name, ordinal_position`, [SCHEMA]);
-    const m = {};
-    for (const r of rows) (m[r.table_name] = m[r.table_name] || []).push({ name: r.column_name, type: r.data_type });
-    meta = m; metaAt = Date.now();
-    return m;
-}
-const isDateType = (t) => /^(date|timestamp)/.test(t);
-function dateColumn(cols) {
-    for (const p of DATE_PREF) if (cols.find(c => c.name === p && isDateType(c.type))) return p;
-    const c = cols.find(c => isDateType(c.type) && !c.name.startsWith('_'));
-    return c ? c.name : null;
-}
-
-// --- approximate row counts, cached 1h ---
-const counts = {};
-async function getCount(table) {
-    const c = counts[table];
-    if (c && Date.now() - c.at < 60 * 60 * 1000) return c.n;
-    try {
-        const { rows } = await pool.query(`SELECT count(*)::bigint AS n FROM ${qi(SCHEMA)}.${qi(table)}`);
-        counts[table] = { n: Number(rows[0].n), at: Date.now() };
-        return counts[table].n;
-    } catch { return null; }
-}
-
-router.get('/tables', async (req, res) => {
-    try {
-        const m = await getMeta();
-        const names = Object.keys(m).sort();
-        const list = await Promise.all(names.map(async (name) => ({
-            name,
-            source: sourceOf(name),
-            description: DESC[name] || '',
-            columns: m[name].length,
-            rows: await getCount(name),
-            dateColumn: dateColumn(m[name])
-        })));
-        res.json({ tables: list, maxRows: MAX_ROWS });
-    } catch (e) {
-        console.error('catalog /tables:', e.message);
-        res.status(500).json({ error: 'โหลดรายการตารางไม่สำเร็จ' });
-    }
-});
-
-router.get('/tables/:name/columns', async (req, res) => {
-    try {
-        const m = await getMeta();
-        if (!m[req.params.name]) return res.status(404).json({ error: 'ไม่พบตาราง' });
-        res.json({ columns: m[req.params.name], dateColumn: dateColumn(m[req.params.name]) });
-    } catch (e) { res.status(500).json({ error: 'โหลดคอลัมน์ไม่สำเร็จ' }); }
-});
-
 function csvCell(v) {
     if (v === null || v === undefined) return '';
     if (v instanceof Date) v = isNaN(v) ? '' : v.toISOString().replace('T', ' ').replace(/\.000Z$/, '').replace(/ 00:00:00$/, '');
@@ -115,58 +54,140 @@ function audit(req, entry) {
     } catch (e) { console.error('catalog audit failed:', e.message); }
 }
 
-router.get('/download/:name', async (req, res) => {
-    const name = req.params.name;
-    let client;
-    try {
-        const m = await getMeta();
-        const cols = m[name];
-        if (!cols) return res.status(404).json({ error: 'ไม่พบตาราง' });
 
-        const dc = dateColumn(cols);
-        const { from, to } = req.query;
-        const params = [], where = [];
-        if (from) { if (!validDate(from)) return res.status(400).json({ error: 'รูปแบบวันที่เริ่มต้นไม่ถูกต้อง (YYYY-MM-DD)' }); }
-        if (to)   { if (!validDate(to))   return res.status(400).json({ error: 'รูปแบบวันที่สิ้นสุดไม่ถูกต้อง (YYYY-MM-DD)' }); }
-        if ((from || to) && !dc) return res.status(400).json({ error: 'ตารางนี้ไม่มีคอลัมน์วันที่สำหรับกรอง' });
-        if (from) { params.push(from); where.push(`${qi(dc)} >= $${params.length}::date`); }
-        if (to)   { params.push(to);   where.push(`${qi(dc)} < ($${params.length}::date + 1)`); }
-
-        const sql = `SELECT * FROM ${qi(SCHEMA)}.${qi(name)}` + (where.length ? ' WHERE ' + where.join(' AND ') : '');
-        client = await pool.connect();
-        await client.query('BEGIN READ ONLY');
-        await client.query(`DECLARE dl NO SCROLL CURSOR FOR ${sql}`, params);
-
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', `attachment; filename="${name}_${new Date().toISOString().slice(0, 10)}.csv"`);
-        res.write('\uFEFF' + cols.map(c => csvCell(c.name)).join(',') + '\r\n');
-
-        let total = 0, truncated = false;
-        let aborted = false;
-        res.on('close', () => { aborted = true; });
-        while (!aborted) {
-            const r = await client.query(`FETCH ${FETCH_SIZE} FROM dl`);
-            if (!r.rows.length) break;
-            let chunk = '';
-            for (const row of r.rows) {
-                if (total >= MAX_ROWS) { truncated = true; break; }
-                chunk += cols.map(c => csvCell(row[c.name])).join(',') + '\r\n';
-                total++;
-            }
-            if (!res.write(chunk)) await new Promise(ok => res.once('drain', ok));
-            if (truncated) break;
-        }
-        await client.query('ROLLBACK');
-        audit(req, { table: name, from: from || null, to: to || null, rows: total, truncated, aborted });
-        res.end();
-    } catch (e) {
-        console.error('catalog download:', e.message);
-        audit(req, { table: name, error: e.message });
-        if (!res.headersSent) res.status(500).json({ error: 'ดาวน์โหลดไม่สำเร็จ' }); else res.end();
-    } finally {
-        if (client) { try { await client.query('ROLLBACK'); } catch {} client.release(); }
+function createCatalog({ schema, pool, tag }) {
+    const router = express.Router();
+    const baseAudit = audit;
+    const auditS = (req, entry) => baseAudit(req, { scope: tag || 'standard', ...entry });
+    // --- metadata cache (columns come from the DB; refreshed every 10 min) ---
+    let meta = null, metaAt = 0;
+    async function getMeta() {
+        if (meta && Date.now() - metaAt < 10 * 60 * 1000) return meta;
+        const { rows } = await pool.query(
+            `SELECT table_name, column_name, data_type
+               FROM information_schema.columns
+              WHERE table_schema = $1
+              ORDER BY table_name, ordinal_position`, [schema]);
+        const m = {};
+        for (const r of rows) (m[r.table_name] = m[r.table_name] || []).push({ name: r.column_name, type: r.data_type });
+        meta = m; metaAt = Date.now();
+        return m;
     }
-});
+    const isDateType = (t) => /^(date|timestamp)/.test(t);
+    function dateColumn(cols) {
+        for (const p of DATE_PREF) if (cols.find(c => c.name === p && isDateType(c.type))) return p;
+        const c = cols.find(c => isDateType(c.type) && !c.name.startsWith('_'));
+        return c ? c.name : null;
+    }
 
-module.exports = router;
-module.exports.core = { SCHEMA, MAX_ROWS, getMeta, getCount, dateColumn, qi, sourceOf, DESC, csvCell, validDate, audit };
+    // --- approximate row counts, cached 1h ---
+    const counts = {};
+    async function getCount(table) {
+        const c = counts[table];
+        if (c && Date.now() - c.at < 60 * 60 * 1000) return c.n;
+        try {
+            const { rows } = await pool.query(`SELECT count(*)::bigint AS n FROM ${qi(schema)}.${qi(table)}`);
+            counts[table] = { n: Number(rows[0].n), at: Date.now() };
+            return counts[table].n;
+        } catch { return null; }
+    }
+
+    // req.allowedTables (set by auth for restricted keys) limits which tables a request may see
+    async function metaFor(req) {
+        const m = await getMeta();
+        if (!req.allowedTables) return m;
+        const o = {};
+        for (const t of req.allowedTables) if (m[t]) o[t] = m[t];
+        return o;
+    }
+    router.get('/tables', async (req, res) => {
+        try {
+            const m = await metaFor(req);
+            const names = Object.keys(m).sort();
+            const list = await Promise.all(names.map(async (name) => ({
+                name,
+                source: sourceOf(name),
+                description: DESC[name] || '',
+                columns: m[name].length,
+                rows: await getCount(name),
+                dateColumn: dateColumn(m[name])
+            })));
+            res.json({ tables: list, maxRows: MAX_ROWS });
+        } catch (e) {
+            console.error('catalog /tables:', e.message);
+            res.status(500).json({ error: 'โหลดรายการตารางไม่สำเร็จ' });
+        }
+    });
+
+    router.get('/tables/:name/columns', async (req, res) => {
+        try {
+            const m = await metaFor(req);
+            if (!m[req.params.name]) return res.status(404).json({ error: 'ไม่พบตาราง' });
+            res.json({ columns: m[req.params.name], dateColumn: dateColumn(m[req.params.name]) });
+        } catch (e) { res.status(500).json({ error: 'โหลดคอลัมน์ไม่สำเร็จ' }); }
+    });
+
+    router.get('/download/:name', async (req, res) => {
+        const name = req.params.name;
+        let client;
+        try {
+            const m = await metaFor(req);
+            const cols = m[name];
+            if (!cols) return res.status(404).json({ error: 'ไม่พบตาราง' });
+
+            const dc = dateColumn(cols);
+            const { from, to } = req.query;
+            const params = [], where = [];
+            if (from) { if (!validDate(from)) return res.status(400).json({ error: 'รูปแบบวันที่เริ่มต้นไม่ถูกต้อง (YYYY-MM-DD)' }); }
+            if (to)   { if (!validDate(to))   return res.status(400).json({ error: 'รูปแบบวันที่สิ้นสุดไม่ถูกต้อง (YYYY-MM-DD)' }); }
+            if ((from || to) && !dc) return res.status(400).json({ error: 'ตารางนี้ไม่มีคอลัมน์วันที่สำหรับกรอง' });
+            if (from) { params.push(from); where.push(`${qi(dc)} >= $${params.length}::date`); }
+            if (to)   { params.push(to);   where.push(`${qi(dc)} < ($${params.length}::date + 1)`); }
+
+            const sql = `SELECT * FROM ${qi(schema)}.${qi(name)}` + (where.length ? ' WHERE ' + where.join(' AND ') : '');
+            client = await pool.connect();
+            await client.query('BEGIN READ ONLY');
+            await client.query(`DECLARE dl NO SCROLL CURSOR FOR ${sql}`, params);
+
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+            res.setHeader('Content-Disposition', `attachment; filename="${name}_${new Date().toISOString().slice(0, 10)}.csv"`);
+            res.write('\uFEFF' + cols.map(c => csvCell(c.name)).join(',') + '\r\n');
+
+            let total = 0, truncated = false;
+            let aborted = false;
+            res.on('close', () => { aborted = true; });
+            while (!aborted) {
+                const r = await client.query(`FETCH ${FETCH_SIZE} FROM dl`);
+                if (!r.rows.length) break;
+                let chunk = '';
+                for (const row of r.rows) {
+                    if (total >= MAX_ROWS) { truncated = true; break; }
+                    chunk += cols.map(c => csvCell(row[c.name])).join(',') + '\r\n';
+                    total++;
+                }
+                if (!res.write(chunk)) await new Promise(ok => res.once('drain', ok));
+                if (truncated) break;
+            }
+            await client.query('ROLLBACK');
+            auditS(req, { table: name, from: from || null, to: to || null, rows: total, truncated, aborted });
+            res.end();
+        } catch (e) {
+            console.error('catalog download:', e.message);
+            auditS(req, { table: name, error: e.message });
+            if (!res.headersSent) res.status(500).json({ error: 'ดาวน์โหลดไม่สำเร็จ' }); else res.end();
+        } finally {
+            if (client) { try { await client.query('ROLLBACK'); } catch {} client.release(); }
+        }
+    });
+
+
+
+    return { router, core: { SCHEMA: schema, schema, pool, MAX_ROWS, getMeta, metaFor, auditS, getCount, dateColumn, qi, sourceOf, DESC, csvCell, validDate, audit } };
+}
+
+const std = createCatalog({ schema: 'catalog', pool: stdPool });
+const restricted = createCatalog({ schema: 'catalog_restricted', pool: restrictedPool, tag: 'restricted' });
+module.exports = std.router;
+module.exports.core = std.core;
+module.exports.restricted = restricted;
+module.exports.createCatalog = createCatalog;

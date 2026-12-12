@@ -60,6 +60,10 @@
     .dbtns { display: flex; justify-content: flex-end; gap: 8px; }
     .b2 { border: 1px solid #E1E3E6; background: #fff; border-radius: 8px; padding: 9px 16px; font: inherit; cursor: pointer; }
     .keybox { background: #11181C; color: #8BE9B5; border-radius: 8px; padding: 12px; font-size: 12px; word-break: break-all; user-select: all; }
+    .src.rs { color: #CD2B31; background: #FFEFEF; }
+    .ukbtn { background: #fff; color: #11181C; border: 1px solid #E1E3E6; border-radius: 8px; padding: 10px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .chk { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow: auto; border: 1px solid #E1E3E6; border-radius: 8px; padding: 8px 10px; }
+    .chk label { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: #1C2024; }
     .err { color: #E5484D; font-size: 13px; }
     .empty { text-align: center; padding: 60px 0; color: #8B8D98; font-size: 14px; }
     @media (max-width: 1000px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wrap { padding: 32px 28px 60px; } }
@@ -76,6 +80,7 @@
     <div class="hbtns">
       <div class="status"><span class="dot" id="dot"></span><span id="stat">กำลังเชื่อมต่อ…</span></div>
       <a class="hlink" href="/api/v1/openapi.json" target="_blank" rel="noopener">API reference (OpenAPI)</a>
+      <button class="ukbtn" id="unlock" type="button">ข้อมูลจำกัดสิทธิ์</button>
       <button class="kbtn" id="getKey" type="button">Get API key</button>
     </div>
   </div>
@@ -93,7 +98,13 @@
   <p>ใช้เชื่อมแอปหรือสคริปต์ภายนอกเพื่อดึงข้อมูลจากตารางในหน้านี้ (อ่านอย่างเดียว) ต้องใช้บัญชีผู้ดูแลระบบในการสร้าง ระบบจะแสดง key เพียงครั้งเดียว</p>
   <div id="kform" style="display:flex;flex-direction:column;gap:12px">
     <label>ชื่อแอป / ผู้ใช้งาน<input id="kLabel" maxlength="100" placeholder="เช่น Power BI ฝ่ายขาย"></label>
-    <label>อายุ key<select id="kDays"><option value="90">90 วัน</option><option value="365">1 ปี</option><option value="0">ไม่มีวันหมดอายุ</option></select></label>
+    <label>ระดับสิทธิ์<select id="kScope"><option value="standard">ทั่วไป (ไม่มีคอลัมน์อ่อนไหว)</option><option value="restricted">Restricted (เห็นคอลัมน์อ่อนไหว)</option></select></label>
+    <div id="kR" hidden style="display:none;flex-direction:column;gap:12px">
+      <label>ตาราง restricted ที่อนุญาต<div class="chk" id="kTables">กำลังโหลด…</div></label>
+      <label>วัตถุประสงค์การใช้งาน<input id="kPurpose" maxlength="300" placeholder="เช่น ตรวจสอบรหัสเข้า-ออกพื้นที่งานโครงการ"></label>
+      <label>ผู้อนุมัติ<input id="kApprover" maxlength="100" placeholder="ชื่อผู้อนุมัติ"></label>
+    </div>
+    <label>อายุ key<select id="kDays"><option value="30">30 วัน</option><option value="90">90 วัน</option><option value="180">180 วัน</option><option value="365" data-std>1 ปี</option><option value="0" data-std>ไม่มีวันหมดอายุ</option></select></label>
   </div>
   <div id="kres" hidden><div class="keybox" id="kval"></div><p>คัดลอกเก็บไว้ทันที ปิดหน้าต่างนี้แล้วจะดูอีกไม่ได้</p></div>
   <div class="err" id="kerr" hidden></div>
@@ -112,7 +123,7 @@
   }
   var full = function (n) { return Number(n).toLocaleString('en-US'); };
 
-  function link(t) { return '/api/catalog/download/' + encodeURIComponent(t.name); }
+  function link(t) { return (t.restricted ? '/api/catalog-restricted' : '/api/catalog') + '/download/' + encodeURIComponent(t.name); }
   function hint(t, node) {
     var big = t.rows != null && t.rows > maxRows;
     node.className = 'hint' + (big ? ' warn' : '');
@@ -122,7 +133,7 @@
   function loadCols(t, box) {
     if (colCache[t.name]) return fill(colCache[t.name], box);
     box.textContent = 'กำลังโหลด…';
-    fetch('/api/catalog/tables/' + encodeURIComponent(t.name) + '/columns').then(function (r) { return r.json(); })
+    fetch((t.restricted ? '/api/catalog-restricted' : '/api/catalog') + '/tables/' + encodeURIComponent(t.name) + '/columns', { credentials: 'same-origin' }).then(function (r) { return r.json(); })
       .then(function (j) { colCache[t.name] = j.columns || []; fill(colCache[t.name], box); })
       .catch(function () { box.textContent = 'โหลดคอลัมน์ไม่สำเร็จ'; });
   }
@@ -135,7 +146,7 @@
 
   function card(t) {
     var c = el('div', 'card');
-    var top = el('div', 'top'); top.appendChild(el('code', 'name', t.name)); top.appendChild(el('span', 'src', t.source)); c.appendChild(top);
+    var top = el('div', 'top'); top.appendChild(el('code', 'name', t.name)); top.appendChild(el('span', 'src' + (t.restricted ? ' rs' : ''), t.restricted ? 'RESTRICTED' : t.source)); c.appendChild(top);
     c.appendChild(el('p', 'desc', t.description || '—'));
     var st = el('div', 'stats'); st.appendChild(el('span', '', t.columns + ' คอลัมน์')); st.appendChild(el('span', '', '~' + abbr(t.rows) + ' แถว')); c.appendChild(st);
 
@@ -152,7 +163,7 @@
 
     var dl = el('div', 'dl');
     var h = el('div');
-    var curl = 'curl -H "Authorization: Bearer YOUR_API_KEY" "' + location.origin + '/api/v1/tables/' + t.name + '?limit=10"';
+    var curl = 'curl -H "Authorization: Bearer YOUR_API_KEY" "' + location.origin + (t.restricted ? '/api/v1/restricted/tables/' : '/api/v1/tables/') + t.name + '?limit=10"';
     var cr = el('div', 'curl'); cr.appendChild(el('code', '', 'curl .../' + t.name + '?limit=10'));
     var cb = el('button', 'go', 'Copy curl'); cb.type = 'button';
     cb.addEventListener('click', function () {
@@ -169,14 +180,14 @@
   function render() {
     var q = $('q').value.trim().toLowerCase();
     var list = all.filter(function (t) {
-      return (cat === 'ทั้งหมด' || t.source === cat) && (!q || (t.name + ' ' + t.description).toLowerCase().indexOf(q) >= 0);
+      return (cat === 'ทั้งหมด' || (cat === 'Restricted' ? t.restricted : t.source === cat && !t.restricted)) && (!q || (t.name + ' ' + t.description).toLowerCase().indexOf(q) >= 0);
     });
     var g = $('grid'); g.textContent = '';
     if (!list.length) { g.appendChild(el('div', 'empty', 'ไม่พบตารางที่ตรงกัน')); g.style.display = 'block'; return; }
     g.style.display = ''; list.forEach(function (t) { g.appendChild(card(t)); });
   }
   function cats() {
-    var s = ['ทั้งหมด']; all.forEach(function (t) { if (s.indexOf(t.source) < 0) s.push(t.source); });
+    var s = ['ทั้งหมด']; all.forEach(function (t) { var n = t.restricted ? 'Restricted' : t.source; if (s.indexOf(n) < 0) s.push(n); });
     var c = $('cats'); c.textContent = '';
     s.forEach(function (n) {
       var b = el('button', 'cat' + (n === cat ? ' on' : ''), n === 'ทั้งหมด' ? 'ทุกตาราง' : n); b.type = 'button';
@@ -184,13 +195,35 @@
     });
   }
   $('q').addEventListener('input', render);
-  function kReset() { $('kform').hidden = false; $('kres').hidden = true; $('kerr').hidden = true; $('kMake').hidden = false; $('kCopy').hidden = true; $('kLabel').value = ''; }
+  $('unlock').addEventListener('click', function () {
+    fetch('/api/catalog-restricted/tables', { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).then(function (j) {
+      all = all.filter(function (t) { return !t.restricted; }).concat(j.tables.map(function (t) { t.restricted = true; return t; }));
+      cat = 'Restricted'; cats(); render();
+      $('unlock').textContent = 'ข้อมูลจำกัดสิทธิ์ ✓ (' + j.tables.length + ')';
+    }).catch(function () { window.alert('เข้าไม่ได้ — ใส่ชื่อผู้ใช้อะไรก็ได้ และใส่ restricted key เป็นรหัสผ่าน'); });
+  });
+  function kScope() {
+    var r = $('kScope').value === 'restricted';
+    $('kR').style.display = r ? 'flex' : 'none';
+    Array.prototype.forEach.call($('kDays').options, function (o) { if (o.hasAttribute('data-std')) { o.hidden = r; o.disabled = r; } });
+    if (r) { if ($('kDays').value === '365' || $('kDays').value === '0') $('kDays').value = '30';
+      fetch('/api/catalog-admin/restricted-tables', { credentials: 'same-origin' }).then(function (x) { return x.json(); }).then(function (j) {
+        var b = $('kTables'); b.textContent = '';
+        (j.tables || []).forEach(function (n) { var l = el('label'), c = el('input'); c.type = 'checkbox'; c.value = n; l.appendChild(c); l.appendChild(document.createTextNode(n)); b.appendChild(l); });
+        if (!(j.tables || []).length) b.textContent = 'ไม่พบตาราง restricted — ต้องรัน catalog_restricted_setup.sql ก่อน';
+      }).catch(function () { $('kTables').textContent = 'โหลดรายการไม่สำเร็จ (ต้องล็อกอินผู้ดูแล)'; });
+    }
+  }
+  $('kScope').addEventListener('change', kScope);
+  function kReset() { $('kform').hidden = false; $('kres').hidden = true; $('kerr').hidden = true; $('kMake').hidden = false; $('kCopy').hidden = true; $('kLabel').value = ''; $('kScope').value = 'standard'; $('kPurpose').value = ''; $('kApprover').value = ''; kScope(); }
   $('getKey').addEventListener('click', function () { kReset(); $('kd').showModal(); });
   $('kClose').addEventListener('click', function () { $('kd').close(); $('kval').textContent = ''; });
   $('kMake').addEventListener('click', function () {
     $('kerr').hidden = true;
     fetch('/api/catalog-admin/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-      body: JSON.stringify({ label: $('kLabel').value, expiresInDays: $('kDays').value }) })
+      body: JSON.stringify({ label: $('kLabel').value, expiresInDays: $('kDays').value, scope: $('kScope').value,
+        tables: Array.prototype.map.call(document.querySelectorAll('#kTables input:checked'), function (c) { return c.value; }),
+        purpose: $('kPurpose').value, approvedBy: $('kApprover').value }) })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'สร้างไม่สำเร็จ'); return j; }); })
       .then(function (j) { $('kval').textContent = j.key; $('kform').hidden = true; $('kres').hidden = false; $('kMake').hidden = true; $('kCopy').hidden = false; })
       .catch(function (e) { $('kerr').textContent = e.message === 'Failed to fetch' ? 'สร้างไม่สำเร็จ — ต้องล็อกอินผู้ดูแลระบบ' : e.message; $('kerr').hidden = false; });
