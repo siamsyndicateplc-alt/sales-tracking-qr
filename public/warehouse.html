@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>SST Data Catalog</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Noto Sans Thai", "Sarabun", sans-serif; background: #F4F5F7; color: #1C2024; }
+    code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    ::selection { background: #CCE4FF; }
+    .wrap { width: 100%; max-width: 1440px; margin: 0 auto; min-height: 100vh; padding: 40px 64px 80px; }
+    .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-bottom: 28px; }
+    h1 { margin: 0 0 6px; font-size: 34px; font-weight: 700; letter-spacing: -0.01em; color: #11181C; }
+    .sub { margin: 0; font-size: 15px; color: #60646C; max-width: 600px; line-height: 1.5; }
+    .status { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #E1E3E6; border-radius: 8px; padding: 9px 14px; font-size: 13px; color: #60646C; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #8B8D98; display: inline-block; }
+    .dot.ok { background: #30A46C; } .dot.bad { background: #E5484D; }
+    .search { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid #E1E3E6; border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; }
+    .search input { border: none; outline: none; font: inherit; font-size: 14px; flex: 1; min-width: 0; color: #1C2024; background: transparent; }
+    .cats { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 28px; }
+    .cat { border: 1px solid #E1E3E6; background: #fff; color: #1C2024; border-radius: 999px; padding: 8px 16px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .cat.on { border-color: #11181C; background: #11181C; color: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    .card { background: #fff; border: 1px solid #E1E3E6; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+    .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .name { font-size: 14px; font-weight: 700; color: #11181C; word-break: break-all; }
+    .src { font-size: 11px; font-weight: 600; color: #3E63DD; background: #EDF2FE; border-radius: 6px; padding: 3px 8px; white-space: nowrap; }
+    .desc { margin: 0; font-size: 13px; color: #60646C; line-height: 1.5; min-height: 39px; }
+    .stats { display: flex; gap: 16px; font-size: 12px; color: #8B8D98; border-top: 1px solid #F0F0F1; padding-top: 10px; font-variant-numeric: tabular-nums; }
+    .tog { display: flex; align-items: center; justify-content: space-between; background: #FAFAFB; border: 1px solid #F0F0F1; border-radius: 6px; padding: 8px 10px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; color: #3E63DD; }
+    .cols { background: #FAFAFB; border: 1px solid #F0F0F1; border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow: auto; font-size: 11.5px; }
+    .cols[hidden] { display: none; }
+    .cols div { display: flex; justify-content: space-between; gap: 12px; }
+    .cols code:last-child { color: #8B8D98; }
+    .dl { background: #11181C; border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .dates { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .dates input { background: #1C2024; border: 1px solid #30363D; color: #D7DADF; border-radius: 5px; padding: 4px 6px; font: inherit; font-size: 11px; color-scheme: dark; min-width: 0; }
+    .dates span { font-size: 11px; color: #8B8D98; }
+    .row2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .hint { font-size: 12px; color: #8B8D98; }
+    .hint.warn { color: #B25E09; }
+    .dlbtn { border: 1px solid #E1E3E6; background: #fff; color: #11181C; border-radius: 6px; padding: 7px 12px; font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+    .dlbtn:hover { background: #F4F5F7; }
+    .go { border: none; background: none; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; color: #A5B4FC; padding: 0; white-space: nowrap; text-decoration: none; }
+    .go:hover { color: #C7D2FE; }
+    .curl { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .curl code { font-size: 11px; color: #D7DADF; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hbtns { display: flex; align-items: center; gap: 10px; }
+    .hlink { font-size: 13px; font-weight: 600; color: #3E63DD; text-decoration: none; padding: 10px 4px; }
+    .kbtn { background: #11181C; color: #fff; border: none; border-radius: 8px; padding: 10px 18px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+    dialog { border: 1px solid #E1E3E6; border-radius: 12px; padding: 0; width: min(560px, calc(100vw - 32px)); color: #1C2024; }
+    dialog::backdrop { background: rgba(17,24,28,.5); }
+    .dbody { padding: 22px; display: flex; flex-direction: column; gap: 12px; }
+    .dbody h2 { margin: 0; font-size: 18px; }
+    .dbody p { margin: 0; font-size: 13px; color: #60646C; line-height: 1.5; }
+    .dbody label { font-size: 12px; color: #60646C; display: flex; flex-direction: column; gap: 4px; }
+    .dbody input, .dbody select { border: 1px solid #E1E3E6; border-radius: 8px; padding: 9px 12px; font: inherit; font-size: 14px; }
+    .dbtns { display: flex; justify-content: flex-end; gap: 8px; }
+    .b2 { border: 1px solid #E1E3E6; background: #fff; border-radius: 8px; padding: 9px 16px; font: inherit; cursor: pointer; }
+    .keybox { background: #11181C; color: #8BE9B5; border-radius: 8px; padding: 12px; font-size: 12px; word-break: break-all; user-select: all; }
+    .err { color: #E5484D; font-size: 13px; }
+    .empty { text-align: center; padding: 60px 0; color: #8B8D98; font-size: 14px; }
+    @media (max-width: 1000px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wrap { padding: 32px 28px 60px; } }
+    @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } .wrap { padding: 24px 16px 48px; } h1 { font-size: 26px; } }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>SST Data Catalog</h1>
+      <p class="sub">เลือกตารางจาก Data Warehouse (dw_main) แล้วดาวน์โหลดเป็น CSV — ทุกตารางผ่านการ clean แล้ว ไม่มีข้อมูลดิบ และไม่รวมที่อยู่ เบอร์โทร อีเมล หรือพิกัด</p>
+    </div>
+    <div class="hbtns">
+      <div class="status"><span class="dot" id="dot"></span><span id="stat">กำลังเชื่อมต่อ…</span></div>
+      <a class="hlink" href="/api/v1/openapi.json" target="_blank" rel="noopener">API reference (OpenAPI)</a>
+      <button class="kbtn" id="getKey" type="button">Get API key</button>
+    </div>
+  </div>
+
+  <div class="search">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8B8D98" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+    <input type="text" id="q" placeholder="ค้นหาตาราง เช่น sales, employee, project..." aria-label="ค้นหา">
+  </div>
+  <div class="cats" id="cats"></div>
+  <div class="grid" id="grid"></div>
+</div>
+
+<dialog id="kd"><div class="dbody">
+  <h2>สร้าง API key</h2>
+  <p>ใช้เชื่อมแอปหรือสคริปต์ภายนอกเพื่อดึงข้อมูลจากตารางในหน้านี้ (อ่านอย่างเดียว) ต้องใช้บัญชีผู้ดูแลระบบในการสร้าง ระบบจะแสดง key เพียงครั้งเดียว</p>
+  <div id="kform" style="display:flex;flex-direction:column;gap:12px">
+    <label>ชื่อแอป / ผู้ใช้งาน<input id="kLabel" maxlength="100" placeholder="เช่น Power BI ฝ่ายขาย"></label>
+    <label>อายุ key<select id="kDays"><option value="90">90 วัน</option><option value="365">1 ปี</option><option value="0">ไม่มีวันหมดอายุ</option></select></label>
+  </div>
+  <div id="kres" hidden><div class="keybox" id="kval"></div><p>คัดลอกเก็บไว้ทันที ปิดหน้าต่างนี้แล้วจะดูอีกไม่ได้</p></div>
+  <div class="err" id="kerr" hidden></div>
+  <div class="dbtns"><button class="b2" id="kClose" type="button">ปิด</button><button class="kbtn" id="kMake" type="button">สร้าง key</button><button class="kbtn" id="kCopy" type="button" hidden>คัดลอก key</button></div>
+</div></dialog>
+<script>
+(function () {
+  var all = [], cat = 'ทั้งหมด', maxRows = 0, expanded = {}, colCache = {};
+  var $ = function (id) { return document.getElementById(id); };
+  var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  function abbr(n) {
+    if (n == null) return '–';
+    if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'k';
+    return String(n);
+  }
+  var full = function (n) { return Number(n).toLocaleString('en-US'); };
+
+  function link(t) { return '/api/catalog/download/' + encodeURIComponent(t.name); }
+  function hint(t, node) {
+    var big = t.rows != null && t.rows > maxRows;
+    node.className = 'hint' + (big ? ' warn' : '');
+    node.textContent = big ? 'มี ' + full(t.rows) + ' แถว — ดาวน์โหลดได้ ' + full(maxRows) + ' แถวแรก' : 'สูงสุด ' + full(maxRows) + ' แถวต่อครั้ง';
+  }
+
+  function loadCols(t, box) {
+    if (colCache[t.name]) return fill(colCache[t.name], box);
+    box.textContent = 'กำลังโหลด…';
+    fetch('/api/catalog/tables/' + encodeURIComponent(t.name) + '/columns').then(function (r) { return r.json(); })
+      .then(function (j) { colCache[t.name] = j.columns || []; fill(colCache[t.name], box); })
+      .catch(function () { box.textContent = 'โหลดคอลัมน์ไม่สำเร็จ'; });
+  }
+  function fill(cols, box) {
+    box.textContent = '';
+    cols.forEach(function (c) {
+      var d = el('div'); d.appendChild(el('code', '', c.name)); d.appendChild(el('code', '', c.type)); box.appendChild(d);
+    });
+  }
+
+  function card(t) {
+    var c = el('div', 'card');
+    var top = el('div', 'top'); top.appendChild(el('code', 'name', t.name)); top.appendChild(el('span', 'src', t.source)); c.appendChild(top);
+    c.appendChild(el('p', 'desc', t.description || '—'));
+    var st = el('div', 'stats'); st.appendChild(el('span', '', t.columns + ' คอลัมน์')); st.appendChild(el('span', '', '~' + abbr(t.rows) + ' แถว')); c.appendChild(st);
+
+    var tog = el('button', 'tog'); tog.type = 'button';
+    var lab = el('span'), chev = el('span'); tog.appendChild(lab); tog.appendChild(chev); c.appendChild(tog);
+    var box = el('div', 'cols'); c.appendChild(box);
+    function sync() {
+      var on = !!expanded[t.name];
+      lab.textContent = on ? 'ซ่อนคอลัมน์' : 'ดูคอลัมน์'; chev.textContent = on ? '⌃' : '⌄'; box.hidden = !on;
+      if (on) loadCols(t, box);
+    }
+    tog.addEventListener('click', function () { expanded[t.name] = !expanded[t.name]; sync(); });
+    sync();
+
+    var dl = el('div', 'dl');
+    var h = el('div');
+    var curl = 'curl -H "Authorization: Bearer YOUR_API_KEY" "' + location.origin + '/api/v1/tables/' + t.name + '?limit=10"';
+    var cr = el('div', 'curl'); cr.appendChild(el('code', '', 'curl .../' + t.name + '?limit=10'));
+    var cb = el('button', 'go', 'Copy curl'); cb.type = 'button';
+    cb.addEventListener('click', function () {
+      var done = function () { cb.textContent = 'Copied'; setTimeout(function () { cb.textContent = 'Copy curl'; }, 1200); };
+      if (navigator.clipboard) navigator.clipboard.writeText(curl).then(done, function () { window.prompt('คัดลอกคำสั่ง', curl); }); else window.prompt('คัดลอกคำสั่ง', curl);
+    });
+    cr.appendChild(cb); dl.appendChild(cr);
+    c.appendChild(dl);
+    var row = el('div', 'row2'); var a = el('a', 'dlbtn', 'ดาวน์โหลด CSV'); a.href = link(t); a.setAttribute('download', '');
+    hint(t, h); row.appendChild(h); row.appendChild(a); c.appendChild(row);
+    return c;
+  }
+
+  function render() {
+    var q = $('q').value.trim().toLowerCase();
+    var list = all.filter(function (t) {
+      return (cat === 'ทั้งหมด' || t.source === cat) && (!q || (t.name + ' ' + t.description).toLowerCase().indexOf(q) >= 0);
+    });
+    var g = $('grid'); g.textContent = '';
+    if (!list.length) { g.appendChild(el('div', 'empty', 'ไม่พบตารางที่ตรงกัน')); g.style.display = 'block'; return; }
+    g.style.display = ''; list.forEach(function (t) { g.appendChild(card(t)); });
+  }
+  function cats() {
+    var s = ['ทั้งหมด']; all.forEach(function (t) { if (s.indexOf(t.source) < 0) s.push(t.source); });
+    var c = $('cats'); c.textContent = '';
+    s.forEach(function (n) {
+      var b = el('button', 'cat' + (n === cat ? ' on' : ''), n === 'ทั้งหมด' ? 'ทุกตาราง' : n); b.type = 'button';
+      b.addEventListener('click', function () { cat = n; cats(); render(); }); c.appendChild(b);
+    });
+  }
+  $('q').addEventListener('input', render);
+  function kReset() { $('kform').hidden = false; $('kres').hidden = true; $('kerr').hidden = true; $('kMake').hidden = false; $('kCopy').hidden = true; $('kLabel').value = ''; }
+  $('getKey').addEventListener('click', function () { kReset(); $('kd').showModal(); });
+  $('kClose').addEventListener('click', function () { $('kd').close(); $('kval').textContent = ''; });
+  $('kMake').addEventListener('click', function () {
+    $('kerr').hidden = true;
+    fetch('/api/catalog-admin/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ label: $('kLabel').value, expiresInDays: $('kDays').value }) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'สร้างไม่สำเร็จ'); return j; }); })
+      .then(function (j) { $('kval').textContent = j.key; $('kform').hidden = true; $('kres').hidden = false; $('kMake').hidden = true; $('kCopy').hidden = false; })
+      .catch(function (e) { $('kerr').textContent = e.message === 'Failed to fetch' ? 'สร้างไม่สำเร็จ — ต้องล็อกอินผู้ดูแลระบบ' : e.message; $('kerr').hidden = false; });
+  });
+  $('kCopy').addEventListener('click', function () {
+    var v = $('kval').textContent;
+    if (navigator.clipboard) navigator.clipboard.writeText(v).then(function () { $('kCopy').textContent = 'คัดลอกแล้ว'; }, function () { window.prompt('คัดลอก key', v); }); else window.prompt('คัดลอก key', v);
+  });
+
+  fetch('/api/catalog/tables').then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).then(function (j) {
+    all = j.tables; maxRows = j.maxRows;
+    $('dot').className = 'dot ok'; $('stat').textContent = 'Warehouse online · ' + all.length + ' ตาราง';
+    cats(); render();
+  }).catch(function () {
+    $('dot').className = 'dot bad'; $('stat').textContent = 'เชื่อมต่อ Warehouse ไม่ได้';
+    $('grid').appendChild(el('div', 'empty', 'โหลดรายการตารางไม่สำเร็จ'));
+  });
+})();
+</script>
+</body>
+</html>

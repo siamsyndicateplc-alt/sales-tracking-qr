@@ -68,6 +68,16 @@ app.get('/dashboard-admin', adminAuth, (req, res) => res.sendFile(path.join(__di
 app.use('/upload-jobs.html', adminAuth);
 app.use('/api/import', adminAuth);
 
+// SST Data Catalog (warehouse downloads): its own login, separate from admin
+const catalogAuth = basicAuth({
+    users: { [process.env.CATALOG_USER || 'team']: process.env.CATALOG_PASS || require('crypto').randomBytes(24).toString('hex') },
+    challenge: true,
+    realm: 'SST Data Catalog'
+});
+app.use('/warehouse.html', catalogAuth);
+app.use('/api/catalog', catalogAuth);
+app.use('/api/catalog-admin', adminAuth); // issue / revoke API keys (admin only)
+
 // Serve Static Files
 // Cache fonts for 1 year
 app.use('/fonts', express.static(path.join(__dirname, 'public/fonts'), {
@@ -85,6 +95,7 @@ const eventsRouter = require('./routes/events');
 const employeesRouter = require('./routes/employees');
 const webhookRouter = require('./routes/webhook');
 const importRouter = require('./routes/import');
+const catalogRouter = require('./routes/catalog');
 
 app.use('/api/qr-logs', qrLogsRouter);
 app.use('/api/survey', surveyLimiter, surveyRouter);
@@ -93,6 +104,10 @@ app.use('/api/events', eventsLimiter, eventsRouter);
 app.use('/api/employees', employeesRouter);
 app.use('/api/webhook', webhookRouter);
 app.use('/api/import', importRouter); // auth applied above via adminAuth middleware
+const catalogApi = require('./routes/catalog-api');
+app.use('/api/catalog-admin', catalogApi.admin);
+app.use('/api/v1', catalogApi.v1); // external apps: API key auth inside
+app.use('/api/catalog', catalogRouter); // auth applied above via catalogAuth
 app.use('/api/config', configLimiter);
 
 // Config Endpoints
